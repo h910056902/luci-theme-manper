@@ -440,6 +440,21 @@ body{background:var(--wz-bg)}
 	</div>
 </div>
 
+<%
+-- 软件包入口：优先 LuCI 包管理器；固件未提供（如 apk 迁移后无 UI）时回退到厂商应用商店
+local _wfs = require "nixio.fs"
+local _wpkg_url, _wpkg_label
+if _wfs.access("/usr/lib/lua/luci/controller/admin/opkg.lua")
+   or _wfs.access("/usr/lib/lua/luci/controller/admin/package_manager.lua")
+   or _wfs.access("/usr/lib/lua/luci/controller/admin/package-manager.lua")
+   or _wfs.access("/www/luci-static/resources/view/package-manager.js")
+   or _wfs.access("/www/luci-static/resources/view/opkg.js") then
+	_wpkg_url, _wpkg_label = "/cgi-bin/luci/admin/system/packages", "软件包"
+elseif _wfs.access("/usr/lib/lua/luci/controller/nradio_adv/store.lua") then
+	_wpkg_url, _wpkg_label = "/cgi-bin/luci/nradioadv/system/store", "应用商店"
+end
+%>
+
 <div class="wz-card" id="card-links" data-fit-label="更多设置">
 	<h2><span class="wz-no">5</span>更多设置与维护</h2>
 	<div class="wz-links" role="navigation" aria-label="常用设置入口">
@@ -448,7 +463,7 @@ body{background:var(--wz-bg)}
 		<a class="wz-link" href="/cgi-bin/luci/admin/network/diagnostics"><i class="fas fa-stethoscope" aria-hidden="true"></i>网络诊断</a>
 		<a class="wz-link" href="/cgi-bin/luci/admin/network/hosts"><i class="fas fa-tags" aria-hidden="true"></i>主机名</a>
 		<a class="wz-link" href="/cgi-bin/luci/admin/system/system"><i class="fas fa-cog" aria-hidden="true"></i>系统属性</a>
-		<a class="wz-link" href="/cgi-bin/luci/admin/system/packages"><i class="fas fa-box-open" aria-hidden="true"></i>软件包</a>
+		<% if _wpkg_url then %><a class="wz-link" href="<%=_wpkg_url%>"><i class="fas fa-box-open" aria-hidden="true"></i><%=_wpkg_label%></a><% end %>
 		<a class="wz-link" href="/cgi-bin/luci/admin/system/flashops"><i class="fas fa-save" aria-hidden="true"></i>备份 / 刷机</a>
 		<a class="wz-link" href="/cgi-bin/luci/admin/system/reboot"><i class="fas fa-redo" aria-hidden="true"></i>重启设备</a>
 		<a class="wz-link" href="/cgi-bin/luci/admin/status/overview"><i class="fas fa-microchip" aria-hidden="true"></i>系统信息</a>

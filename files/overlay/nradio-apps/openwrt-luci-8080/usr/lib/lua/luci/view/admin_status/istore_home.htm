@@ -380,6 +380,21 @@
 	</div>
 </div>
 
+<%
+-- 软件包入口：优先 LuCI 包管理器；固件未提供（如 apk 迁移后无 UI）时回退到厂商应用商店
+local _fs = require "nixio.fs"
+local _pkg_url, _pkg_label, _pkg_note
+if _fs.access("/usr/lib/lua/luci/controller/admin/opkg.lua")
+   or _fs.access("/usr/lib/lua/luci/controller/admin/package_manager.lua")
+   or _fs.access("/usr/lib/lua/luci/controller/admin/package-manager.lua")
+   or _fs.access("/www/luci-static/resources/view/package-manager.js")
+   or _fs.access("/www/luci-static/resources/view/opkg.js") then
+	_pkg_url, _pkg_label, _pkg_note = "/cgi-bin/luci/admin/system/packages", "软件包", "安装与升级"
+elseif _fs.access("/usr/lib/lua/luci/controller/nradio_adv/store.lua") then
+	_pkg_url, _pkg_label, _pkg_note = "/cgi-bin/luci/nradioadv/system/store", "应用商店", "安装与升级"
+end
+%>
+
 <div class="ios-card" data-fit-label="常用入口">
 	<div class="ios-card-h"><h3>常用入口</h3><span class="sub">侧栏搜索与 Ctrl+K 也可直达</span></div>
 	<div class="ios-quick">
@@ -390,7 +405,7 @@
 		<a href="/cgi-bin/luci/admin/sim"><span class="qi"><i class="fas fa-sim-card"></i></span><b>SIM 信息</b><small>卡号与状态</small></a>
 		<a href="/cgi-bin/luci/admin/device"><span class="qi"><i class="fas fa-microchip"></i></span><b>设备信息</b><small>型号与固件</small></a>
 		<a href="/cgi-bin/luci/admin/services/openclash"><span class="qi"><i class="fas fa-shield-alt"></i></span><b>OpenClash</b><small>订阅与分流</small></a>
-		<a href="/cgi-bin/luci/admin/system/packages"><span class="qi"><i class="fas fa-box-open"></i></span><b>软件包</b><small>安装与升级</small></a>
+		<% if _pkg_url then %><a href="<%=_pkg_url%>"><span class="qi"><i class="fas fa-box-open"></i></span><b><%=_pkg_label%></b><small><%=_pkg_note%></small></a><% end %>
 		<a href="/cgi-bin/luci/admin/system/system"><span class="qi"><i class="fas fa-cog"></i></span><b>系统属性</b><small>主机名与时间</small></a>
 	</div>
 </div>
