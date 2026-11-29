@@ -14,11 +14,7 @@
 	local boardinfo = util.ubus("system", "board") or {}
 	local hostname = boardinfo.hostname or "MYOS"
 	-- 设备型号映射：本机 HC-WT9500 = C2000 Ultra；仪表盘按 model 含 "Ultra" 切 Ultra 外观素材
-	-- 识别来源对齐上游 c2000max.ui identity：ubus system board.model → /tmp/sysinfo/model 兜底
 	local model    = tostring(boardinfo.model or "")
-	if model == "" and fs and fs.access("/tmp/sysinfo/model") then
-		model = (fs.readfile("/tmp/sysinfo/model") or ""):gsub("%s+$", "")
-	end
 	do
 		local probe = string.upper(model .. " " .. tostring(boardinfo.board_name or ""))
 		if probe:find("WT9500", 1, true) or probe:find("ULTRA", 1, true) then
