@@ -1183,6 +1183,87 @@ switchnode() {
   curl -s -m 8 -X PUT -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' -d "{\"name\":\"$(json_esc "$name")\"}" "$API/proxies/$(urlenc "$group")"
 }
 
+# ---- Claude 出口 IP 风控自检 ----
+# 参考 cljhadream/GutastAI 的评分思路（机房/VPN/代理/滥用标记扣分），
+# 但全部改成路由器本地可用、无需 API key 的数据源：
+#   · ip-api.com 免费层：出口 IP + 国家/ASN + hosting/proxy/mobile 标记
+#   · claude.ai 真实请求：Cloudflare "Just a moment..." 即判定出口被风控拦截
+# 所有请求都走当前 OpenClash 的 HTTP 代理端口，因此反映的是「当前节点出口」。
+# 只读探测，不发送任何账号凭据，也不尝试绕过风控。
+claude_check() {
+  local port=$(uci -q get openclash.config.http_port 2>/dev/null)
+  [ -z "$port" ] && port=7890
+  local proxy="http://127.0.0.1:$port"
+  local ip="" country="" cc="" org="" isp="" asn=""
+  local hosting=0 proxyflag=0 mobile=0
+  local score=-1 verdict="unknown" advice="无法判定，请稍后重试"
+  local code="000" challenge=0 api_ok=0
+
+  local ipjson=$(curl -s -m 12 -x "$proxy" \
+    'http://ip-api.com/json/?fields=status,country,countryCode,isp,org,as,mobile,proxy,hosting,query' 2>/dev/null)
+  if [ -n "$ipjson" ] && printf '%s' "$ipjson" | grep -q '"status":"success"'; then
+    ip=$(printf '%s' "$ipjson" | grep -o '"query":"[^"]*"' | head -1 | cut -d'"' -f4)
+    country=$(printf '%s' "$ipjson" | grep -o '"country":"[^"]*"' | head -1 | cut -d'"' -f4)
+    cc=$(printf '%s' "$ipjson" | grep -o '"countryCode":"[^"]*"' | head -1 | cut -d'"' -f4)
+    isp=$(printf '%s' "$ipjson" | grep -o '"isp":"[^"]*"' | head -1 | cut -d'"' -f4)
+    org=$(printf '%s' "$ipjson" | grep -o '"org":"[^"]*"' | head -1 | cut -d'"' -f4)
+    asn=$(printf '%s' "$ipjson" | grep -o '"as":"[^"]*"' | head -1 | cut -d'"' -f4)
+    printf '%s' "$ipjson" | grep -q '"hosting":true' && hosting=1
+    printf '%s' "$ipjson" | grep -q '"proxy":true' && proxyflag=1
+    printf '%s' "$ipjson" | grep -q '"mobile":true' && mobile=1
+  else
+    # 兜底数据源：ipwho.is（HTTPS，无需 key），只拿 IP/国家/ASN
+    local who=$(curl -s -m 12 -x "$proxy" 'https://ipwho.is/' 2>/dev/null)
+    if [ -n "$who" ] && printf '%s' "$who" | grep -q '"success": *true'; then
+      ip=$(printf '%s' "$who" | grep -o '"ip": *"[^"]*"' | head -1 | cut -d'"' -f4)
+      country=$(printf '%s' "$who" | grep -o '"country": *"[^"]*"' | head -1 | cut -d'"' -f4)
+      cc=$(printf '%s' "$who" | grep -o '"country_code": *"[^"]*"' | head -1 | cut -d'"' -f4)
+      org=$(printf '%s' "$who" | grep -o '"org": *"[^"]*"' | head -1 | cut -d'"' -f4)
+      isp=$(printf '%s' "$who" | grep -o '"isp": *"[^"]*"' | head -1 | cut -d'"' -f4)
+      asn=$(printf '%s' "$who" | grep -o '"asn": *[0-9]*' | head -1 | grep -o '[0-9]*')
+    fi
+  fi
+
+  local body="$DIR/claude_probe.html"
+  code=$(curl -s -m 15 -x "$proxy" -o "$body" -w '%{http_code}' 'https://claude.ai/' 2>/dev/null)
+  [ -z "$code" ] && code="000"
+  if grep -qi 'Just a moment\|cf-challenge\|cf-browser-verification' "$body" 2>/dev/null; then challenge=1; fi
+  rm -f "$body" 2>/dev/null
+  # 401 = 正常的未登录 API 响应；403 + 挑战页 = 出口被 Claude/Cloudflare 拦截
+  case "$code" in
+    200|301|302|401|403) api_ok=1 ;;
+  esac
+  if [ "$api_ok" = "1" ] && [ "$challenge" = "0" ] && [ "$code" != "403" ]; then
+    api_ok=1
+  else
+    api_ok=0
+  fi
+
+  if [ -n "$ip" ]; then
+    score=100
+    [ "$hosting" = "1" ] && score=$((score - 40))
+    [ "$proxyflag" = "1" ] && score=$((score - 25))
+    [ "$challenge" = "1" ] && score=$((score - 35))
+    if [ "$score" -ge 70 ]; then
+      verdict="low";    advice="出口环境较干净，封号风险低；仍建议保持地区与时段稳定"
+    elif [ "$score" -ge 40 ]; then
+      verdict="medium"; advice="存在机房/VPN 标记或 Claude 挑战页，建议换更稳定的住宅出口"
+    else
+      verdict="high";   advice="出口被 Claude/Cloudflare 明显风控，强烈建议更换稳定住宅 IP"
+    fi
+    if [ "$api_ok" = "0" ]; then advice="$advice；Claude 当前不可正常访问"; fi
+  fi
+
+  printf '{"ok":true,"checked":%s,"ip":"%s","country":"%s","country_code":"%s","isp":"%s","org":"%s","asn":"%s","hosting":%s,"proxy":%s,"mobile":%s,"claude_http":"%s","claude_ok":%s,"claude_challenge":%s,"score":%s,"verdict":"%s","advice":"%s","ts":%s}\n' \
+    "$( [ -n "$ip" ] && echo 1 || echo 0 )" \
+    "$(json_esc "$ip")" "$(json_esc "$country")" "$(json_esc "$cc")" \
+    "$(json_esc "$isp")" "$(json_esc "$org")" "$(json_esc "$asn")" \
+    "$hosting" "$proxyflag" "$mobile" "$code" "$api_ok" "$challenge" \
+    "$score" "$verdict" "$(json_esc "$advice")" "$(date +%s)" \
+    > "$DIR/claude_check.json"
+  log claude "出口 $ip ($country, hosting=$hosting, proxy=$proxyflag) Claude HTTP=$code challenge=$challenge 评分=$score ($verdict)"
+}
+
 case "$1" in
   run)     speedtest_full 1 ;;
   testnode) testnode "$2" ;;
@@ -1198,6 +1279,8 @@ case "$1" in
   geminicheck) rm -f $DIR/gemini_check_result.json; gemini_check force; cat $DIR/gemini_check_result.json 2>/dev/null || echo '{"ok":true,"checked":false}' ;;
   geminifailover) gemini_failover; echo '{"ok":true}' ;;
   geministate) cat $DATA/gemini_state 2>/dev/null || echo '' ;;
+  claudecheck) rm -f $DIR/claude_check.json; claude_check; cat $DIR/claude_check.json 2>/dev/null || echo '{"ok":true,"checked":0}' ;;
+  clauderesult) cat $DIR/claude_check.json 2>/dev/null || echo '{"ok":true,"checked":0}' ;;
   backup)  backup_select ;;
   backupnow) if run_busy; then
                echo '{"ok":false,"busy":true,"msg":"已有测速在运行"}'
@@ -1208,5 +1291,5 @@ case "$1" in
              fi ;;
   backupjson) cat $DATA/backup.json 2>/dev/null || echo '{"ts":0,"group":"","now":"","probed":0,"list":[]}' ;;
   progress) cat $DIR/progress.json 2>/dev/null || echo '{"phase":"idle","msg":"空闲","pct":0}' ;;
-  *) echo "usage: $0 run|test|status|nodes|enable|disable|failover|geminicheck|geminifailover|backup|backupnow"; exit 1 ;;
+  *) echo "usage: $0 run|test|status|nodes|enable|disable|failover|geminicheck|geminifailover|claudecheck|backup|backupnow"; exit 1 ;;
 esac

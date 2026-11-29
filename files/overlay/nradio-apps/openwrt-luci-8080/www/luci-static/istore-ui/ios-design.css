@@ -1086,3 +1086,10 @@ body.ios-page-flashops #maincontent .cbi-page-actions{
 #maincontent .cbi-section > table:not(:has(th)):has(tbody tr + tr) tbody tr:last-child td{
   border-bottom:0!important;
 }
+
+/* ---------------------------- OpenClash 主页面按钮 ----------------------------
+   OpenClash 自带 .dashboard-btn{color:var(--text-on-primary)!important;
+   background-color:var(--primary-color)!important}，浅色外壳下文字是白色；
+   全局按钮基线又给 background-image 铺了一层白色渐变，于是变成白底白字、
+   看起来是空的方块。这里只去掉背景图，让 OpenClash 自己的蓝底生效。 */
+.oc .dashboard-btn{background-image:none!important}

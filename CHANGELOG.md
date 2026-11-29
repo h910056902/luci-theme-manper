@@ -3,6 +3,21 @@
 从 `v1.0.1` 起按「大版本节点 + 增量同步」维护：每个大版本打 annotated tag 并创建 GitHub Release，
 `git diff <上一个 tag>..<新 tag> --stat` 即为该版本的增量文件清单。
 
+## v1.2.3 — 2026-11-29
+
+### 新增
+
+- 自动测速页新增「Claude 出口风控检测」：通过当前 OpenClash 节点检测出口 IP 的机房/代理标记，
+  并访问 claude.ai 判断是否出现 Cloudflare 挑战页，给出 0–100 评分与低/中/高风险建议。
+  仅只读探测，不发送账号凭据；**只反映出口 IP 风控状态，不能判断账号是否会被封**。
+  参考 cljhadream/GutastAI 的评分思路，数据源改为免 key 的 ip-api.com / ipwho.is。
+
+### 修复
+
+- OpenClash 主页 `.dashboard-btn`（Yacd/Metacubexd 等面板按钮）被全局按钮白色渐变覆盖，
+  呈现为白底白字的空方块，现恢复 OpenClash 自带蓝底。
+- 自动测速卡片「当前节点」使用了暗色渐变，浅色外壳下泄漏为深色底，已改为白底。
+
 ## v1.2.2 — 2026-11-29
 
 ### 修复

@@ -40,6 +40,10 @@ body .ocspeed-body details.cfg{
   box-shadow:0 1px 2px rgba(50,50,93,.05), 0 8px 24px rgba(50,50,93,.05);
 }
 body .ocspeed-body .card:hover{background:#ffffff; border-color:#cfe2ff}
+body .ocspeed-body .card.p0{
+  background:#ffffff !important; background-image:none !important;
+  border-left-color:#0060ff !important;
+}
 body .ocspeed-body .card .v,
 body .ocspeed-body .card .big,
 body .ocspeed-body .ph b,

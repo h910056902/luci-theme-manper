@@ -23,6 +23,8 @@ function index()
 	entry({"admin", "services", "openclash", "ocspeed", "nodetest"}, call("action_nodetest")).leaf = true
 	entry({"admin", "services", "openclash", "ocspeed", "backupnow"}, post("action_backupnow")).leaf = true
 	entry({"admin", "services", "openclash", "ocspeed", "geminicheck"}, post("action_geminicheck")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "claudecheck"}, post("action_claudecheck")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "clauderesult"}, call("action_clauderesult")).leaf = true
 end
 
 local SCRIPT = "/usr/libexec/openclash-helper/speedswitch.sh"
@@ -678,6 +680,25 @@ function action_geminicheck()
 	end
 	luci.http.prepare_content("application/json; charset=utf-8")
 	luci.http.write(out)
+end
+
+-- 出口 IP 的 Claude 风控自检：同步执行探测脚本，返回结构化 JSON。
+-- 探测只读、不携带账号凭据；结果同时落盘供页面刷新时直接读取。
+function action_claudecheck()
+	local out = luci.sys.exec(SCRIPT .. " claudecheck 2>/dev/null")
+	if out == nil or out == "" then
+		out = '{"ok":false,"checked":false,"msg":"自检脚本未返回结果"}'
+	end
+	luci.http.prepare_content("application/json; charset=utf-8")
+	luci.http.write(out)
+end
+
+-- 读取最近一次自检结果（避免刷新页面就重新请求外部服务）
+function action_clauderesult()
+	local fs = require "nixio.fs"
+	local body = fs.readfile("/tmp/ocspeed/claude_check.json")
+	luci.http.prepare_content("application/json; charset=utf-8")
+	luci.http.write(body or '{"ok":true,"checked":0}')
 end
 
 function action_nodetest()

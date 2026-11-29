@@ -1967,6 +1967,30 @@
   </div>
 </section>
 
+<section class="panel claude-panel" id="claudePanel">
+  <div class="ph">
+    <b>Claude 出口风控检测</b>
+    <span class="muted" id="claudeTs">未检测</span>
+    <button id="btnClaudeCheck" class="mini">检测出口 IP</button>
+  </div>
+  <div class="claude-summary">
+    <div class="claude-score" id="claudeScore">--</div>
+    <div class="claude-meta">
+      <b id="claudeVerdict">尚未检测</b>
+      <span id="claudeIp">点击右上角按钮，检查当前节点出口 IP 是否容易被 Claude 风控</span>
+    </div>
+  </div>
+  <div class="claude-grid">
+    <div><span>出口 IP</span><b id="cIp">--</b></div>
+    <div><span>地区 / ASN</span><b id="cGeo">--</b></div>
+    <div><span>机房标记</span><b id="cHosting">--</b></div>
+    <div><span>代理标记</span><b id="cProxy">--</b></div>
+    <div><span>Claude 访问</span><b id="cHttp">--</b></div>
+    <div><span>挑战页</span><b id="cChallenge">--</b></div>
+  </div>
+  <div class="claude-advice" id="claudeAdvice">只读检测：通过当前 OpenClash 节点访问公开 IP 服务和 Claude 官网，不发送账号凭据，也不尝试绕过风控。</div>
+</section>
+
 <section class="panel">
   <div class="ph">
     <b>节点排行（初赛排名 · Gemini 准入闸门）</b>
@@ -2783,6 +2807,54 @@ $id('btnGeminiCheck').onclick=function(){
     showBanner('err','自检失败：请求未送达','');
   });
 };
+
+/* ---- Claude 出口风控检测 ---- */
+function claudeSet(id, val){ var e=$id(id); if(e) e.textContent=val; }
+function renderClaude(d){
+  if(!d || d.checked!==1){
+    claudeSet('claudeScore','--'); claudeSet('claudeVerdict','尚未检测');
+    claudeSet('claudeIp','点击右上角按钮，检查当前节点出口 IP 是否容易被 Claude 风控');
+    claudeSet('cIp','--'); claudeSet('cGeo','--'); claudeSet('cHosting','--');
+    claudeSet('cProxy','--'); claudeSet('cHttp','--'); claudeSet('cChallenge','--');
+    claudeSet('claudeAdvice','只读检测：通过当前 OpenClash 节点访问公开 IP 服务和 Claude 官网，不发送账号凭据，也不尝试绕过风控。');
+    claudeSet('claudeTs','未检测'); return;
+  }
+  var v = d.verdict || 'unknown';
+  var label = v==='low' ? '低风险' : (v==='medium' ? '中风险' : (v==='high' ? '高风险' : '无法判定'));
+  var panel = $id('claudePanel');
+  if(panel){ panel.classList.remove('risk-low','risk-medium','risk-high'); panel.classList.add('risk-'+v); }
+  claudeSet('claudeScore', (d.score<0 ? '--' : String(d.score)));
+  claudeSet('claudeVerdict', label);
+  claudeSet('claudeIp', (d.ip||'-') + ((d.country||'') ? ' · '+d.country : ''));
+  claudeSet('cIp', d.ip||'--');
+  claudeSet('cGeo', ((d.country_code||'')+' '+(d.isp||d.org||'')).trim() || '--');
+  claudeSet('cHosting', d.hosting ? '是' : '否');
+  claudeSet('cProxy', d.proxy ? '是' : '否');
+  claudeSet('cHttp', d.claude_http || '--');
+  claudeSet('cChallenge', d.claude_challenge ? '是（被拦截）' : '否');
+  claudeSet('claudeAdvice', d.advice || '');
+  var ts = d.ts ? new Date(Number(d.ts)*1000) : null;
+  claudeSet('claudeTs', ts ? ('检测于 '+ts.toLocaleString('zh-CN')) : '已检测');
+}
+$id('btnClaudeCheck').onclick=function(){
+  var btn=this;
+  btn.disabled=true; btn.textContent='检测中…';
+  claudeSet('claudeVerdict','检测中…'); claudeSet('claudeIp','正在通过当前节点探测出口与 Claude 可达性…');
+  api(BASE+'/claudecheck','x=1',function(t){
+    btn.disabled=false; btn.textContent='检测出口 IP';
+    var d=null; try{ d=JSON.parse(t); }catch(e){}
+    renderClaude(d);
+    if(!d || d.ok===false) showBanner('err','Claude 出口检测失败','请查看运行日志');
+    else showBanner(d.claude_ok ? 'ok' : 'warn',
+      d.claude_ok ? 'Claude 出口检测完成' : 'Claude 出口存在风控',
+      (d.ip||'') + ' · ' + (d.advice||''));
+  },function(){
+    btn.disabled=false; btn.textContent='检测出口 IP';
+    claudeSet('claudeVerdict','检测失败'); claudeSet('claudeIp','请求未送达，请重试');
+    showBanner('err','Claude 检测失败：请求未送达','');
+  });
+};
+api(BASE+'/clauderesult','',function(t){ var d=null; try{ d=JSON.parse(t); }catch(e){} renderClaude(d); });
 $id('autoToggle').onchange=function(){
   var en=this.checked?1:0;
   api(BASE+'/toggle','enabled='+en, function(t){
