@@ -33,7 +33,7 @@ C_GREEN="\033[32m"; C_RED="\033[31m"; C_YELLOW="\033[33m"; C_BLUE="\033[36m"; C_
 msg()  { printf "${C_GREEN}[INFO]${C_END} %s\n" "$1"; }
 warn() { printf "${C_YELLOW}[WARN]${C_END} %s\n" "$1"; }
 err()  { printf "${C_RED}[FAIL]${C_END} %s\n" "$1"; }
-head() { printf "${C_BLUE}%s${C_END}\n" "$1"; }
+title() { printf "${C_BLUE}%s${C_END}\n" "$1"; }
 
 # ---------- 下载工具 ----------
 fetch() { # fetch <url> <outfile>
@@ -288,11 +288,11 @@ do_install() {
 
 	cleanup_source
 	echo ""
-	head "=============================================="
+	title "=============================================="
 	msg "Manper 8080 LuCI 部署完成!"
 	msg "访问: http://${lan_ip:-<路由器IP>}:${PORT}"
 	msg "卸载: sh manper.sh uninstall"
-	head "=============================================="
+	title "=============================================="
 	return 0
 }
 
@@ -373,7 +373,7 @@ do_uninstall() {
 
 # ---------- 状态 ----------
 do_status() {
-	head "== Manper 8080 LuCI 状态 =="
+	title "== Manper 8080 LuCI 状态 =="
 	if [ -d "${APP_DIR}" ]; then
 		msg "实例目录: ${APP_DIR} (存在)"
 	else
@@ -401,10 +401,10 @@ usage() {
 }
 
 menu() {
-	head "=============================================="
-	head "   luci-theme-manper · nradio 8080 定制 LuCI"
-	head "   ${GITHUB_REPO}"
-	head "=============================================="
+	title "=============================================="
+	title "   luci-theme-manper · nradio 8080 定制 LuCI"
+	title "   ${GITHUB_REPO}"
+	title "=============================================="
 	echo "  1) 安装 / 更新 Manper 8080 LuCI (推荐)"
 	echo "  2) 安装 nradio 固件侧参考控制器 [高级]"
 	echo "  3) 卸载 Manper 并恢复"

@@ -3,6 +3,20 @@
 从 `v1.0.1` 起按「大版本节点 + 增量同步」维护：每个大版本打 annotated tag 并创建 GitHub Release，
 `git diff <上一个 tag>..<新 tag> --stat` 即为该版本的增量文件清单。
 
+## v1.2.1 — 2026-11-29
+
+### 修复
+
+- `manper.sh` 的彩色标题函数 `head()` 覆盖系统 `head` 命令，`check_env` 把 `head -n 1` 的输出 `-n`
+  误判为「8080 已被其他 uhttpd 实例占用」，导致安装直接失败；函数重命名为 `title()`。
+- 8080 调度器内 iStoreRouter 代理的 `SERVER_PORT == 8080` 判断同步改为「必须经 CGI 访问」，
+  `MANPER_PORT` 自定义端口下代理也能生效。
+
+### 验证
+
+- HC-WT9500（OpenWrt 25.12-SNAPSHOT，Lua 5.1.5）实机安装成功：
+  8080 监听正常、登录页与驾驶舱可打开，页面渲染真实 5G / SIM / 温度数据。
+
 ## v1.2.0 — 2026-11-29
 
 ### 新增

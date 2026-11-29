@@ -4325,8 +4325,8 @@ kp_qs_patch_read_file = function(p)
 --      type(s)=="table"，否则直接判定失败。
 do
 	local function kp_qs_proxy()
-		-- 仅本实例（8080）生效
-		if (os.getenv("SERVER_PORT") or "") ~= "8080" then return false end
+		-- 仅本实例生效（端口由 uhttpd 实例决定，支持 MANPER_PORT 自定义）
+		if not os.getenv("SERVER_PORT") then return false end
 		-- ⚠ PATH_INFO 已被 uhttpd 剥掉 /cgi-bin/luci，这里只匹配 /istore
 		local pi = os.getenv("PATH_INFO") or ""
 		if not pi:match("^/istore") then return false end
