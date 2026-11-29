@@ -16,6 +16,7 @@
 - 🌌 **两套登录页**：星空动画页（manper）／MYOS 壁纸卡片页（MYOS UI），随主题切换
 - 📶 **蜂窝网络面板**：SIM 卡管理、短信、信号详情（依赖宿主机带模组）
 - 🐳 **Docker 顶层菜单**、终端 ttyd、文件管理等常用入口
+- 🛒 **应用商店 + 自动测速**：OpenClash / ocspeed 注册进厂商应用商店；自动测速 v3.3 支持分类测速、备用节点与故障切换
 - 🧩 独立于 80 端口原 LuCI 运行，**互不影响**，随时可卸载还原
 
 ## 🖥 iStoreOS 单页控制台（第三套主题）
@@ -54,12 +55,15 @@ uci commit argon
 | 蜂窝详情 | 5 格信号柱 + RSRP 大数字、信号/SINR/RSRQ 质量条、SVG 信号趋势、实时上下行速率、SIM 三项诊断、三张流量卡占比条、复制诊断与快捷入口 |
 | 表单与短页 | 系统属性页移除 fieldset 默认边框并修 Bootstrap 输入组 flex（NTP 上下移动按钮不再被挤出）；备份/升级页去掉残留的「一屏撑满」`min-height`，外层卡片 650→450px |
 | 深度审计 | 35 页浏览器实测（样式计算值 + 真实点击 + 接口 / JS / console / 资源异常 + 逐页截图）；补 `create_info_box` 兼容垫片、过滤不安全的 XHR 请求头 |
+| 应用商店 v2 | 应用商店改为 Apple App Store / Linear 风格；OpenClash 与自动测速注册为本地应用，不改厂商 `/etc/config/appcenter`，商店自更新不会覆盖 |
+| 自动测速 v3.3 | 全量 + 分类测速（视频 / 流媒体 / AI）、备用节点预选、故障切换；适配 nradio-genshin provider 模式，端口 / 密钥动态读取 |
+| 蜂窝邻区 | 展示真实邻区（PCI / 频段 / RSRP），刷新日志与设计样式 |
 
-验收基线：**34 页回归 34/34**、渲染扫描异常页 0 / JS 异常 0、设计层加载 35/35、横向溢出 0。详见仓库内 `build/UI-MODERNIZE.md`、`DEEP-AUDIT.md`、`PROCESS-MANAGER.md`、`CELLULAR-UPGRADE.md`、`SEARCH-ENHANCE.md`（若随包分发）。
+验收基线：**34 页回归 34/34**、渲染扫描异常页 0 / JS 异常 0、设计层加载 35/35、横向溢出 0。完整变更见 `CHANGELOG.md` 与 v1.2.0 Release 说明。
 
 ### 第三套主题截图集
 
-以下截图均为**当前最新版**（1440×900，移动端为 390×844），随仓库 `res/` 一起分发：
+以下截图均为**当前最新版**（1440×900，移动端为 390×844）。为避免仓库膨胀，`res/` 只保留 README 引用的 14 张预览图；历史 35 页审计截图已归档到 git 标签 `archive-2026-11-29`：
 
 | 截图 | 内容 |
 | --- | --- |
@@ -84,6 +88,31 @@ uci commit argon
 ![istore-cellular](res/istore-cellular.png)
 
 另有 `res/allpages_contact.png`（34 页缩略图拼图）用于整体一致性检查。
+
+## 🧩 应用商店与自动测速（ocpatch）
+
+`files/ocpatch/` 是独立的高级工具包，**不由 `manper.sh` 自动安装**，适合需要 OpenClash 增强的路由器手动部署：
+
+| 模块 | 文件 | 说明 |
+| --- | --- | --- |
+| 自动测速 | `ocspeed.lua` / `ocspeed.htm` / `speedswitch.sh` | OpenClash 自动测速切换 v3.3：全量 + 分类测速（视频 / 流媒体 / AI）、备用节点预选、故障切换、WebUI 进度与节点列表 |
+| nradio-genshin 适配 | `speedswitch.sh` | provider 模式改走 `/group/<组>/delay`；端口与密钥从 UCI 动态读取，不写死 |
+| 应用商店 v2 | `appcenter/appcenter.lua` / `.htm` / `manper-store.css` | Apple App Store / Linear 风格；把 OpenClash 与自动测速注册为本地应用（`local=1`），不改 `/etc/config/appcenter` |
+| 老固件打包 | `build_ocspeed_ipk.sh` | 生成 OpenWrt 21.02 / opkg 可安装的 `ocspeed_3.3_all.ipk`（tar.gz 包装，非 ar） |
+
+手动部署（路由器 SSH，仓库已上传到路由器后执行）：
+
+```sh
+# 1) 应用商店 + 皮肤（复制控制器/视图/图标并清 LuCI 缓存）
+sh files/ocpatch/appcenter/_register.sh
+
+# 2) 自动测速（打包安装，或直接把文件复制到对应目录）
+sh files/ocpatch/build_ocspeed_ipk.sh
+opkg install ./ocspeed_3.3_all.ipk
+```
+
+> 测速入口：OpenClash → 自动测速（`/admin/services/openclash/ocspeed`）；未装 OpenClash 时落在 `/admin/services/ocspeed`。
+> `speedswitch.sh` 的状态文件在 `/etc/openclash-helper/`（overlay 持久化），`/tmp` 只放临时文件。
 
 ## 📸 预览
 
@@ -258,25 +287,26 @@ for t in argon; do rm -f /www/luci-static/$t; ln -s $APP/www/luci-static/$t /www
 ```
 luci-theme-manper/
 ├── manper.sh                       # 一键部署脚本（安装/更新/卸载/状态）
+├── CHANGELOG.md                    # 版本变更记录（大版本节点）
 ├── files/                          # 按目标路径镜像存放的部署文件
 │   ├── overlay/nradio-apps/openwrt-luci-8080/
-│   │   ├── www/cgi-bin/luci        # 8080 调度器（双模式补丁在此）
-│   │   ├── www/luci-static/        # bootstrap 定制层 / c2000max-ui 主题资源 / router3d
+│   │   ├── www/cgi-bin/luci        # 8080 调度器（主题切换/路由裁剪/补丁）
+│   │   ├── www/luci-static/        # bootstrap / c2000max-ui / istore-ui / router3d
 │   │   │   └── symlinks.list       # 符号链接清单，部署时自动重建
 │   │   └── usr/lib/lua/luci/view/  # 实例私有视图
 │   │       ├── admin_status/       # 驾驶舱、蜂窝、短信、Docker、myos_ui 仪表盘…
-│   │       └── themes/             # bootstrap(manper 外壳) / c2000max-ui(MYOS 外壳)
-│   ├── usr/lib/lua/luci/view/themes/c2000max-ui/  # 宿主侧同一套主题（登录页渲染路径需要）
-│   ├── usr/lib/lua/                # 固件侧依赖（nradio.lua、cloudd、nradio 控制器、argon-config）
+│   │       └── themes/             # bootstrap / c2000max-ui / istore-ui 外壳
+│   ├── usr/lib/lua/luci/view/themes/c2000max-ui/  # 宿主侧同一套主题（与实例副本同步）
+│   ├── usr/lib/lua/                # 固件侧依赖（nradio.lua、cloudd、控制器、argon-config）
+│   ├── www/luci-static/nradio/     # 原厂主题静态资源（仅缺失时补齐）
+│   ├── ocpatch/                    # 应用商店 / 自动测速 / ipk 打包（手动部署）
 │   ├── usr/share/rpcd/acl.d/       # argon-config rpcd ACL
 │   └── etc/config.argon.default    # /etc/config/argon 默认配置（仅缺失时写入）
 ├── vendor-reference/               # nradio 固件侧参考控制器（高级选项手动安装）
-├── res/                            # README 预览图
+├── res/                            # README 预览图（14 张；历史审计截图见 archive 标签）
 └── README.md
 ```
 
-> `files/overlay/.../theme-backup40~42-*`、`www/cgi-bin/luci.bak-*` 等是项目演进中的历史备份档案，
-> 一并保留；部署脚本会自动去掉备份脚本执行位，避免被当作 CGI 调用。
 
 ## 🛠️ 技术说明
 
