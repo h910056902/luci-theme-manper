@@ -1,6 +1,7 @@
 #!/usr/bin/lua
 
-if os.getenv("SERVER_PORT") ~= "8080" then
+-- 仅允许通过 uhttpd CGI 访问；端口由 uhttpd 实例决定（支持 MANPER_PORT 自定义）
+if not os.getenv("SERVER_PORT") then
 	io.write("Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nNot Found\n")
 	return
 end
