@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenClash 自动测速切换 v3.3 — 全量测速 + 分类测速(视频/流媒体/AI) + 备用节点预选 + WebUI
+# OpenClash 自动测速切换 v3.5 — 组延迟快筛 + Top N 复测 + 防抖动切换 + Claude 完整检测 + WebUI
 #
 # v3.2 新增: 故障切换备用节点
 #   - 每 backup_interval 分钟主动探测一批候选节点, 把最快的若干个写入 $DATA/backup.json
@@ -46,6 +46,38 @@ LOG=${KP_LOG_OVERRIDE:-/var/log/ocspeed.log}
 RUNNING_MAX=900
 
 mkdir -p $DIR $DATA
+
+# ---- 本地屏蔽名单 ----
+# 页面写入 /etc/openclash-helper/node_marks.json。全量测速的候选池已经过滤过，
+# 但备用预选、故障转移和 Gemini 切换还会从 nodes.json / backup.json 重新取节点，
+# 如果不在这些入口再过滤一次，被屏蔽的节点会从备用名单里「复活」。
+load_blocked() {
+  : > $DIR/blocked.txt
+  [ -f "$DATA/node_marks.json" ] || return 0
+  MARK_FILE="$DATA/node_marks.json" lua -e '
+    local ok,j=pcall(require,"luci.jsonc")
+    if not ok then return end
+    local f=io.open(os.getenv("MARK_FILE") or ""); if not f then return end
+    local ok2,d=pcall(j.parse, f:read("*a") or ""); f:close()
+    if ok2 and type(d)=="table" and type(d.block)=="table" then
+      for _,n in ipairs(d.block) do print(tostring(n)) end
+    end
+  ' >> $DIR/blocked.txt 2>/dev/null
+}
+# 纯名字列表（每行一个节点名）
+filter_blocked_names() {
+  load_blocked
+  if [ -s $DIR/blocked.txt ]; then grep -vFxf $DIR/blocked.txt; else cat; fi
+}
+# 「延迟<TAB>节点名」或「节点名<TAB>延迟」：按字段过滤，避免整行匹配失败
+filter_blocked_field() { # $1 = 节点名所在字段号
+  load_blocked
+  if [ -s $DIR/blocked.txt ]; then
+    awk -F "$(printf '\t')" -v f="${1:-2}" 'NR==FNR{b[$0]=1;next} !b[$f]' $DIR/blocked.txt -
+  else
+    cat
+  fi
+}
 
 log() { echo "$(date '+%F %T') [$1] $2" >> $LOG; }
 
@@ -121,7 +153,7 @@ provider_group_delay() { # name url timeout -> ms or empty
   cache="$DIR/pdelay_$ck.json"; stamp="$DIR/pdelay_$ck.ts"
   now=$(date +%s); last=$(cat "$stamp" 2>/dev/null || echo 0)
   if [ ! -s "$cache" ] || [ $((now - last)) -ge 90 ]; then
-    curl -s -m $((t/1000+20)) -H "Authorization: Bearer $SECRET"       "$API/group/$enc/delay?timeout=$t&url=$(urlenc "$u")" > "$cache" 2>/dev/null
+    curl -s -m $((t/1000+5)) -H "Authorization: Bearer $SECRET"       "$API/group/$enc/delay?timeout=$t&url=$(urlenc "$u")" > "$cache" 2>/dev/null
     date +%s > "$stamp"
   fi
   [ -s "$cache" ] || return 0
@@ -130,6 +162,70 @@ provider_group_delay() { # name url timeout -> ms or empty
   NODE_NAME="$n" lua -e 'local ok,j=pcall(require,"luci.jsonc"); if not ok then os.exit(0) end
     local d=j.parse(io.read("*a") or ""); if type(d)~="table" then os.exit(0) end
     local v=d[os.getenv("NODE_NAME")]; if type(v)=="number" then print(v) end' < "$cache" 2>/dev/null
+}
+
+# 通用组延迟快照：一次请求拿到全组对某个 URL 的可用节点延迟。
+# 正常模式与 provider 模式都可用；缓存 90 秒，避免备用预选/故障转移重复打全组。
+# 返回 0=拿到有效 JSON（可能为空，表示全组都不可达），1=接口失败，应回退逐节点。
+group_delay_snapshot() { # url timeout -> delay<TAB>name
+  local u="$1" t="$2" g enc ck cache stamp now last code
+  g=$(get group); [ -z "$g" ] && g='宝贝云'
+  enc=$(urlenc "$g")
+  ck=$(printf '%s|%s' "$g" "$u" | tr -c 'A-Za-z0-9' '_' | cut -c1-90)
+  [ -z "$ck" ] && ck=default
+  cache="$DIR/gdelay_$ck.json"; stamp="$DIR/gdelay_$ck.ts"
+  now=$(date +%s); last=$(cat "$stamp" 2>/dev/null || echo 0)
+  if [ ! -s "$cache" ] || [ $((now - last)) -ge 90 ]; then
+    code=$(curl -s -m $((t/1000+5)) -o "$cache.tmp" -w '%{http_code}' \
+      -H "Authorization: Bearer $SECRET" \
+      "$API/group/$enc/delay?timeout=$t&url=$(urlenc "$u")" 2>/dev/null)
+    # OpenClash 用 504 + all proxies timeout 表示「全组都不可达」，
+    # 这是有效空结果，不该再逐节点重跑一遍。
+    if [ "$code" = "504" ] && grep -qi 'all proxies timeout' "$cache.tmp" 2>/dev/null; then
+      printf '{}' > "$cache.tmp"
+      code=200
+    fi
+    if [ "$code" != "200" ] || [ ! -s "$cache.tmp" ]; then
+      rm -f "$cache.tmp" 2>/dev/null
+      return 1
+    fi
+    mv "$cache.tmp" "$cache"
+    date +%s > "$stamp"
+  fi
+  [ -s "$cache" ] || return 1
+  NODE_LIST="$DIR/allnodes.list" lua -e 'local ok,j=pcall(require,"luci.jsonc"); if not ok then os.exit(1) end
+    local d=j.parse(io.read("*a") or ""); if type(d)~="table" then os.exit(1) end
+    local names={}; local f=io.open(os.getenv("NODE_LIST") or ""); if f then for n in f:lines() do names[n]=true end; f:close() end
+    for k,v in pairs(d) do if names[k] and type(v)=="number" then print(v.."\t"..k) end end' \
+    < "$cache" 2>/dev/null | sort -n
+}
+
+# 初赛组测速多探测点：主 URL 无结果时最多再试两个备用站点。
+# 返回 0=拿到有效组响应（可能为空），1=组接口本身不可用。
+group_delay_initial() { # timeout outfile
+  local t="$1" out="$2" primary alt tried=0
+  primary=$(get test_url); [ -z "$primary" ] && primary='https://www.gstatic.com/generate_204'
+  : > "$out"
+  if group_delay_snapshot "$primary" "$t" > "$out"; then
+    tried=1
+    if [ -s "$out" ]; then return 0; fi
+  fi
+  local n=0
+  for alt in $(get testsites | tr '|' ' '); do
+    [ -z "$alt" ] && continue
+    [ "$alt" = "$primary" ] && continue
+    [ "$n" -ge 2 ] && break
+    n=$((n+1))
+    if group_delay_snapshot "$alt" "$t" > "$out"; then
+      tried=1
+      if [ -s "$out" ]; then
+        log run "初赛探测点回退: $primary -> $alt ($(wc -l < "$out") 个可用节点)"
+        return 0
+      fi
+    fi
+  done
+  [ "$tried" = "1" ] && return 0
+  return 1
 }
 
 node_delay() { # name url timeout -> ms or empty
@@ -173,53 +269,29 @@ probe_delay_multi() { # name timeout [max_alt]
 # 决定性对照: 台湾01 的 alive 原文是 false, 旧方法把它记成 true;
 # 而当前节点(139ms, 全场最快)真实 alive=true 却被记成 false, 于是永远当不了备用节点。
 json_nodes_tsv() {
-  local TD="${2:-3}"
-  awk -v TD="$TD" '
-  { s = s $0 }
-  END {
-    n = length(s); depth = 0; instr = 0; esc = 0; mode = 0
-    key = ""; val = ""; nm = ""; tp = ""; al = ""
-    for (i = 1; i <= n; i++) {
-      c = substr(s, i, 1)
-      if (instr) {
-        if (esc) { esc = 0; if (mode == 1) key = key c; else if (mode == 2) val = val c; continue }
-        if (c == "\\") { esc = 1; if (mode == 1) key = key c; else if (mode == 2) val = val c; continue }
-        if (c == "\"") {
-          instr = 0
-          if (mode == 1) { mode = 3 }
-          else if (mode == 2) {
-            mode = 0
-            if (depth == TD) {
-              if (key == "name") nm = val
-              else if (key == "type") tp = val
-            }
-          }
-          continue
-        }
-        if (mode == 1) key = key c
-        else if (mode == 2) val = val c
-        continue
-      }
-      # mode==4 = 「刚读完冒号, 接下来是值」。此时遇到引号必须切成 mode=2(读值字符串)
-      # 且保留 key; 若一律重置成 mode=1, 值会被当成键来读, name/type 永远取不到。
-      if (c == "\"") { instr = 1; if (mode == 4) { mode = 2; val = "" } else { mode = 1; key = ""; val = "" } continue }
-      if (c == ":") { if (mode == 3) { mode = 4; val = "" } continue }
-      if (c == "{") { depth++; mode = 0; continue }
-      if (c == "}") {
-        if (mode == 4 && depth == TD && key == "alive") al = val
-        if (depth == TD && nm != "") {
-          printf "%s\t%s\t%s\n", nm, al, tp
-          nm = ""; tp = ""; al = ""
-        }
-        depth--; mode = 0; continue
-      }
-      if (c == ",") {
-        if (mode == 4 && depth == TD && key == "alive") al = val
-        mode = 0; val = ""; continue
-      }
-      if (mode == 4) val = val c
-    }
-  }' "$1"
+  # v3.5: 用 LuCI 自带 JSON 解析器一次遍历，替代逐字符 AWK。
+  # 旧实现为避免 history[].alive 错位而逐字符扫描，66KB JSON 在路由器上要几十秒。
+  local mode="${2:-3}"
+  JSON_MODE="$mode" lua -e '
+    local ok,j=pcall(require,"luci.jsonc"); if not ok then os.exit(1) end
+    local d=j.parse(io.read("*a") or ""); if type(d)~="table" then os.exit(1) end
+    local function emit(p)
+      if type(p)=="table" and type(p.name)=="string" then
+        print(p.name.."\t"..(p.alive==true and "true" or "false").."\t"..tostring(p.type or ""))
+      end
+    end
+    if os.getenv("JSON_MODE")=="4" then
+      local providers=d.providers or d
+      for _,provider in pairs(providers) do
+        if type(provider)=="table" and type(provider.proxies)=="table" then
+          for _,p in ipairs(provider.proxies) do emit(p) end
+        end
+      end
+    else
+      local proxies=d.proxies or d
+      for _,p in pairs(proxies) do emit(p) end
+    end
+  ' < "$1" 2>/dev/null
 }
 
 collect_all_nodes() {
@@ -281,18 +353,39 @@ is_fake() {
 
 build_candidates() {
   : > $DIR/candidates.txt
-  local TAB=$(printf '\t')
-  while IFS="$TAB" read -r name type alive; do
-    is_fake "$name" && continue
-    echo "$name" >> $DIR/candidates.txt
-  done < $DIR/allnodes.txt
+  NODE_FILE="$DIR/allnodes.txt" MARK_FILE="$DATA/node_marks.json" EXCLUDE_WORDS="$(get exclude)" lua -e '
+    local function lines(p) local f=io.open(p or ""); if not f then return {} end; local t={}; for l in f:lines() do t[#t+1]=l end; f:close(); return t end
+    local blocked={}
+    local ok,j=pcall(require,"luci.jsonc")
+    if ok then
+      local f=io.open(os.getenv("MARK_FILE") or ""); if f then
+        local ok2,d=pcall(j.parse, f:read("*a") or ""); f:close()
+        if ok2 and type(d)=="table" and type(d.block)=="table" then
+          for _,n in ipairs(d.block) do blocked[tostring(n)]=true end
+        end
+      end
+    end
+    local words={}; for w in tostring(os.getenv("EXCLUDE_WORDS") or ""):gmatch("%S+") do words[#words+1]=w end
+    for _,line in ipairs(lines(os.getenv("NODE_FILE"))) do
+      local name=line:match("^([^\t]+)")
+      if name and not blocked[name] then
+        local fake=false
+        for _,w in ipairs(words) do if name:find(w,1,true) then fake=true; break end end
+        if not fake then io.write(name,"\n") end
+      end
+    end
+  ' > $DIR/candidates.txt 2>/dev/null
   # 持久化一份到 overlay: /tmp 是 tmpfs, 每天 02:00 自动重启后候选池会被清空,
   # 故障转移的兜底路径原本会因为这个拿不到任何节点
   cp $DIR/candidates.txt $DATA/candidates.txt 2>/dev/null
 }
 
 speedtest() { # url timeout outfile [total]
-  local u="$1" t="$2" out="$3" total="$4" i=0 d cnt
+  local u="$1" t="$2" out="$3" total="$4" i=0 d cnt parallel
+  parallel=$(get parallel); [ -z "$parallel" ] && parallel=6
+  case "$parallel" in ''|*[!0-9]*) parallel=6 ;; esac
+  [ "$parallel" -lt 2 ] && parallel=2
+  [ "$parallel" -gt 12 ] && parallel=12
   [ -z "$total" ] && total=0
   : > $out
   : > $DIR/par_$$.out
@@ -300,7 +393,7 @@ speedtest() { # url timeout outfile [total]
     [ -z "$name" ] && continue
     ( d=$(node_delay "$name" "$u" "$t"); [ -n "$d" ] && printf '%s\t%s\n' "$d" "$name" >> $DIR/par_$$.out ) &
     i=$((i+1))
-    if [ $i -ge 4 ]; then
+    if [ $i -ge "$parallel" ]; then
       wait; i=0
       if [ "$total" -gt 0 ] 2>/dev/null; then
         cnt=$(wc -l < $DIR/par_$$.out)
@@ -339,38 +432,76 @@ lock_acquire() {
   trap 'rmdir $DIR/lock 2>/dev/null; rm -f $DATA/running 2>/dev/null' EXIT INT TERM
 }
 
-build_nodes_json() {
-  local n_all=$(wc -l < $DIR/allnodes.txt)
-  local TAB=$(printf '\t')
-  # 必须先写 .tmp 再 mv: 这个文件是几十次 printf 追加出来的, 而 run 跑着的时候
-  # 页面会通过 status/nodes 子命令实时读它 —— 不加原子性就会读到半截文件,
-  # 表现为页面偶发"当前节点"空白/报错, 刷新一下又好了, 极难复现。
-  # 2026-09-19 隔离副本实测(把输入放大到 4000 节点, 写窗口从几毫秒拉到秒级, 同进程内密集读):
-  #   直写 > 和 >>: 合法读 5~10 次 / 撕裂读 3413~4351 次
-  #   tmp+mv     : 合法读 24132~26034 次 / 撕裂读 0 次
-  # 线上只有 72 节点、写窗口几毫秒, 撞上的概率低, 但代价只是一次 mv。
-  # sites.json 早就是 tmp+mv, 这里补齐。
-  local NJ=$DATA/nodes.json.tmp
-  printf '{"ts":%s,"total":%s,"nodes":[' "$(date +%s)" "$n_all" > $NJ
-  local first=1
-  while IFS="$TAB" read -r name type alive; do
-    local d s
-    d=$(awk -F '\t' -v n="$name" '$2==n{print $1; exit}' $DIR/allresults.txt 2>/dev/null)
-    if is_fake "$name"; then s="fake"
-    elif [ -n "$d" ]; then s="ok"
-    else s="dead"; fi
-    [ $first -eq 0 ] && printf ',' >> $NJ
-    first=0
-    if [ -n "$d" ]; then
-      printf '{"n":"%s","t":"%s","a":%s,"d":%s,"s":"%s"}' \
-        "$(json_esc "$name")" "$(json_esc "$type")" "$alive" "$d" "$s" >> $NJ
-    else
-      printf '{"n":"%s","t":"%s","a":%s,"d":null,"s":"%s"}' \
-        "$(json_esc "$name")" "$(json_esc "$type")" "$alive" "$s" >> $NJ
+latency_quality() { # delay -> 0..100, 越高越好
+  local d="$1"
+  case "$d" in ''|*[!0-9]*) echo 0; return ;; esac
+  if [ "$d" -le 150 ]; then echo 100
+  elif [ "$d" -le 400 ]; then echo $((100 - (d - 150) * 30 / 250))
+  elif [ "$d" -le 1000 ]; then echo $((70 - (d - 400) * 40 / 600))
+  else echo $((30 - (d - 1000) * 30 / 2000)); fi
+}
+
+node_quality() { # delay gemini_delay name -> 0..100
+  local d="$1" fd="$2" name="$3" q pass=0 total k
+  q=$(latency_quality "$d")
+  if [ -n "$fd" ]; then q=$((q + 5)); else q=$((q - 15)); fi
+  total=$(wc -l < $DIR/sites.list 2>/dev/null || echo 0)
+  k=0
+  while [ "$k" -lt "$total" ]; do
+    k=$((k+1))
+    if awk -F '\t' -v n="$name" '$2==n{ok=1} END{exit !ok}' $DIR/site_$k.txt 2>/dev/null; then
+      pass=$((pass+1))
     fi
-  done < $DIR/allnodes.txt
-  printf ']}' >> $NJ
-  mv $NJ $DATA/nodes.json
+  done
+  [ "$total" -gt 0 ] && q=$((q + pass * 10 / total))
+  [ "$q" -gt 100 ] && q=100
+  [ "$q" -lt 0 ] && q=0
+  echo "$q"
+}
+
+build_nodes_json() {
+  # v3.5: 一次 Lua 批量生成，避免 70+ 个 awk 子进程拖慢低性能路由器。
+  # 仍使用 tmp+mv，页面实时读取不会看到半截 JSON。
+  local NJ=$DATA/nodes.json.tmp
+  NODE_FILE="$DIR/allnodes.txt" RESULT_FILE="$DIR/allresults.txt" \
+  EXCLUDE_WORDS="$(get exclude)" NOW_TS="$(date +%s)" lua -e '
+    local function lines(path)
+      local f=io.open(path or ""); if not f then return {} end
+      local t={}; for line in f:lines() do t[#t+1]=line end; f:close(); return t
+    end
+    local function esc(s)
+      return tostring(s or ""):gsub("\\","\\\\"):gsub("\"","\\\""):gsub("[\r\n\t]","")
+    end
+    local function quality(d)
+      d=tonumber(d); if not d then return 0 end
+      if d<=150 then return 100 elseif d<=400 then return math.floor(100-(d-150)*30/250)
+      elseif d<=1000 then return math.floor(70-(d-400)*40/600)
+      else return math.max(0,math.floor(30-(d-1000)*30/2000)) end
+    end
+    local delays={}
+    for _,line in ipairs(lines(os.getenv("RESULT_FILE"))) do
+      local d,n=line:match("^(%d+)\t(.*)$"); if d and n then delays[n]=d end
+    end
+    local words={}; for w in tostring(os.getenv("EXCLUDE_WORDS") or ""):gmatch("%S+") do words[#words+1]=w end
+    local function fake(name)
+      for _,w in ipairs(words) do if name:find(w,1,true) then return true end end
+      return false
+    end
+    local nodes=lines(os.getenv("NODE_FILE"))
+    io.write("{\"ts\":",os.getenv("NOW_TS") or os.time(),",\"total\":",#nodes,",\"nodes\":[")
+    for i,line in ipairs(nodes) do
+      local name,typ,alive=line:match("^(.-)\t(.-)\t(.*)$")
+      if name then
+        local d=delays[name]; local s=fake(name) and "fake" or (d and "ok" or "dead")
+        local q=d and quality(d) or 0
+        if i>1 then io.write(",") end
+        io.write("{\"n\":\"",esc(name),"\",\"t\":\"",esc(typ),"\",\"a\":",alive=="true" and "true" or "false",
+          ",\"d\":",d or "null",",\"q\":",q,",\"s\":\"",s,"\"}")
+      end
+    end
+    io.write("]}")
+  ' > "$NJ" 2>/dev/null
+  mv "$NJ" "$DATA/nodes.json"
 }
 
 # 站点 → 「分类 + 显示名」。分类只影响展示（视频/流媒体/AI 分组带），不参与任何判定。
@@ -422,7 +553,8 @@ build_sites_json() {
   local sites=$(get sites)
   [ -z "$sites" ] && sites='https://www.youtube.com|https://www.netflix.com|https://www.disneyplus.com|https://gemini.google.com|https://chatgpt.com|https://claude.ai'
   printf '%s' "$sites" | tr '|' '\n' | grep . > $DIR/sites.list
-  head -5 $DIR/stage1.txt | cut -f2 > $DIR/top5nodes.txt
+  local site_nodes=$(get site_nodes); [ -z "$site_nodes" ] && site_nodes=3
+  head -n "$site_nodes" $DIR/stage1.txt | cut -f2 > $DIR/top5nodes.txt
 
   # 域名→分类的映射只在这里维护一份，写进 sites.json 让页面直接照着渲染。
   # 两侧各存一份必然漂移（改了一边忘了另一边，分组带就和实际站点对不上）。
@@ -434,15 +566,28 @@ build_sites_json() {
     site_meta "$s" | cut -f2 >> $DIR/site_disp.txt
   done < $DIR/sites.list
 
-  local idx=0
+  local idx=0 active=0
   while read -r s; do
+    [ -z "$s" ] && continue
     idx=$((idx+1))
-    : > $DIR/site_$idx.txt
-    while read -r name; do
-      ( d=$(node_delay "$name" "$s" 5000); [ -n "$d" ] && printf '%s\t%s\n' "$d" "$name" >> $DIR/site_$idx.txt ) &
-    done < $DIR/top5nodes.txt
-    wait
+    (
+      : > $DIR/site_$idx.txt
+      if group_delay_snapshot "$s" 5000 > $DIR/site_$idx.txt; then
+        :
+      else
+        # 分类站点只补测第一名，避免组接口异常时把 Top N 全部串行跑一遍。
+        head -1 $DIR/top5nodes.txt > $DIR/site_fallback_nodes.txt
+        while read -r name; do
+          [ -z "$name" ] && continue
+          d=$(node_delay "$name" "$s" 5000)
+          [ -n "$d" ] && printf '%s\t%s\n' "$d" "$name" >> $DIR/site_$idx.txt
+        done < $DIR/site_fallback_nodes.txt
+      fi
+    ) &
+    active=$((active+1))
+    if [ "$active" -ge 3 ]; then wait; active=0; fi
   done < $DIR/sites.list
+  wait
 
   local grp=$(get group); [ -z "$grp" ] && grp='宝贝云'
   local d
@@ -480,6 +625,8 @@ speedtest_full() {
   local do_switch_allowed="$1"
   lock_acquire
   run_mark_set
+  run_start=$(date +%s)
+  t_initial=$run_start; t_gemini=$run_start; t_sites=$run_start
   set_progress "start" "开始测速" 3
   v=$(api_get /version)
   if ! echo "$v" | grep -q version; then
@@ -493,8 +640,26 @@ speedtest_full() {
   gemini_url=$(get gemini_url); [ -z "$gemini_url" ] && gemini_url='https://gemini.google.com'
   timeout=$(get timeout);   [ -z "$timeout" ] && timeout=4000
   threshold=$(get threshold); [ -z "$threshold" ] && threshold=50
+  finalists=$(get finalists); [ -z "$finalists" ] && finalists=6
+  site_nodes=$(get site_nodes); [ -z "$site_nodes" ] && site_nodes=3
+  min_gain_pct=$(get min_gain_pct); [ -z "$min_gain_pct" ] && min_gain_pct=10
+  hysteresis=$(get hysteresis); [ -z "$hysteresis" ] && hysteresis=2
+  switch_cooldown=$(get switch_cooldown); [ -z "$switch_cooldown" ] && switch_cooldown=300
+  # 粘性切换：最短保持时间 + 更高提升门槛，减少出口 IP 变化频率。
+  sticky_enable=$(get sticky_enable); [ -z "$sticky_enable" ] && sticky_enable=1
+  sticky_min_interval=$(get sticky_min_interval); [ -z "$sticky_min_interval" ] && sticky_min_interval=1800
+  sticky_gain_pct=$(get sticky_gain_pct); [ -z "$sticky_gain_pct" ] && sticky_gain_pct=20
+  case "$sticky_min_interval" in ''|*[!0-9]*) sticky_min_interval=1800 ;; esac
+  case "$sticky_gain_pct" in ''|*[!0-9]*) sticky_gain_pct=20 ;; esac
+  need_gain_pct=$min_gain_pct
+  need_cooldown=$switch_cooldown
+  if [ "$sticky_enable" = "1" ]; then
+    [ "$sticky_gain_pct" -gt "$need_gain_pct" ] && need_gain_pct=$sticky_gain_pct
+    [ "$sticky_min_interval" -gt "$need_cooldown" ] && need_cooldown=$sticky_min_interval
+  fi
 
   collect_all_nodes
+  t_collect=$(date +%s)
   set_progress "collect" "节点收集完成" 15
   grep -qx "$group" $DIR/names.txt || { run_mark_clear; log run "策略组 $group 不存在, 中止"; exit 1; }
   n_all=$(wc -l < $DIR/allnodes.txt)
@@ -503,61 +668,110 @@ speedtest_full() {
   log run "全量测速: $n_all 节点 (真节点 $n_cand, 目标组=$group)"
 
   cut -f1 $DIR/allnodes.txt > $DIR/allnodes.list
-  set_progress "testing" "全量测速中 ($n_all 节点)" 40
-  if [ -s $DIR/providers.json ]; then
-    speedtest_group "$group" "$timeout" $DIR/allresults.txt
+  now=$(api_get "/proxies/$(urlenc "$group")" | grep -o '"now":"[^"]*"' | head -1 | cut -d'"' -f4)
+  set_progress "testing" "组延迟初筛 ($n_all 节点)" 40
+  : > $DIR/allresults.txt
+  group_ok=0
+  group_delay_initial "$timeout" $DIR/allresults.txt && group_ok=1
+  if [ "$group_ok" = "1" ] && [ -s $DIR/allresults.txt ]; then
+    log run "组延迟初筛完成: $(wc -l < $DIR/allresults.txt) 个可用节点 (免逐节点等待)"
   else
-    speedtest "$test_url" "$timeout" $DIR/allresults.txt $n_all
+    # 组接口偶尔返回 504/空结果，但当前节点实际可用。先用当前节点验证，
+    # 避免把 API 假阴性误判成「全组死亡」。
+    fallback_url="$test_url"; need_fallback=0
+    if [ "$group_ok" = "0" ]; then
+      need_fallback=1
+    elif [ -n "$now" ]; then
+      if node_delay "$now" "$test_url" "$timeout" >/dev/null; then
+        need_fallback=1
+      else
+        altn=0
+        for alt in $(get testsites | tr '|' ' '); do
+          [ -z "$alt" ] && continue; [ "$alt" = "$test_url" ] && continue
+          [ "$altn" -ge 2 ] && break; altn=$((altn+1))
+          if node_delay "$now" "$alt" "$timeout" >/dev/null; then fallback_url="$alt"; need_fallback=1; break; fi
+        done
+      fi
+    fi
+    if [ "$need_fallback" = "1" ]; then
+      log run "组延迟空结果/不可用但当前节点可达, 回退逐节点并行初筛 (url=$fallback_url)"
+      speedtest "$fallback_url" "$timeout" $DIR/allresults.txt $n_all
+    else
+      log run "组延迟初筛完成: 0 个可用节点 (当前节点也不可达)"
+    fi
   fi
-  if [ ! -s $DIR/allresults.txt ]; then
-    run_mark_clear
-    log run "全部节点测速超时"
-    exit 0
-  fi
+  t_group=$(date +%s)
   build_nodes_json
+  t_initial=$(date +%s)
+  if [ ! -s $DIR/allresults.txt ]; then
+    printf '{"ts":%s,"duration":%s,"group":"%s","now":"%s","switched":0,"candidates":%s,"top":[]}' \
+      "$(date +%s)" "$(( $(date +%s) - run_start ))" "$(json_esc "$group")" "$(json_esc "$now")" "$n_cand" > $DATA/status.json.tmp
+    mv $DATA/status.json.tmp $DATA/status.json
+    log run "全部节点初筛无结果 (组延迟有效空结果或逐节点回退失败)"
+    set_progress "done" "初筛完成：无可用节点" 100
+    date +%s > $DATA/last_run 2>/dev/null
+    run_mark_clear
+    return 0
+  fi
   set_progress "nodes" "节点状态已生成" 60
 
-  now=$(api_get "/proxies/$(urlenc "$group")" | grep -o '"now":"[^"]*"' | head -1 | cut -d'"' -f4)
-
   : > $DIR/stage1.txt
+  NODE_FILE="$DIR/allnodes.txt" RESULT_FILE="$DIR/allresults.txt" MARK_FILE="$DATA/node_marks.json" EXCLUDE_WORDS="$(get exclude)" lua -e '
+    local function lines(p) local f=io.open(p or ""); if not f then return {} end; local t={}; for l in f:lines() do t[#t+1]=l end; f:close(); return t end
+    local delays={}; for _,l in ipairs(lines(os.getenv("RESULT_FILE"))) do local d,n=l:match("^(%d+)\t(.*)$"); if d then delays[n]=tonumber(d) end end
+    local blocked,fav={},{}
+    local ok,j=pcall(require,"luci.jsonc")
+    if ok then
+      local f=io.open(os.getenv("MARK_FILE") or ""); if f then
+        local ok2,d=pcall(j.parse, f:read("*a") or ""); f:close()
+        if ok2 and type(d)=="table" then
+          if type(d.block)=="table" then for _,n in ipairs(d.block) do blocked[tostring(n)]=true end end
+          if type(d.fav)=="table" then for _,n in ipairs(d.fav) do fav[tostring(n)]=true end end
+        end
+      end
+    end
+    local words={}; for w in tostring(os.getenv("EXCLUDE_WORDS") or ""):gmatch("%S+") do words[#words+1]=w end
+    local out={}
+    for _,l in ipairs(lines(os.getenv("NODE_FILE"))) do
+      local name=l:match("^([^\t]+)"); local d=name and delays[name]; local fake=false
+      for _,w in ipairs(words) do if name and name:find(w,1,true) then fake=true; break end end
+      if d and not fake and not blocked[name] then out[#out+1]={d=d,n=name,f=fav[name] and 1 or 0} end
+    end
+    -- 收藏节点在同延迟档内获得 20ms 排序偏好；输出仍是真实延迟。
+    table.sort(out,function(a,b)
+      local ka=a.d-(a.f==1 and 20 or 0); local kb=b.d-(b.f==1 and 20 or 0)
+      if ka==kb then return a.n<b.n end
+      return ka<kb
+    end)
+    for _,x in ipairs(out) do io.write(x.d,"\t",x.n,"\n") end
+  ' > $DIR/stage1.txt 2>/dev/null
   local TAB=$(printf '\t')
-  while IFS="$TAB" read -r name type alive; do
-    is_fake "$name" && continue
-    d=$(awk -F '\t' -v n="$name" '$2==n{print $1; exit}' $DIR/allresults.txt 2>/dev/null)
-    [ -n "$d" ] && printf '%s\t%s\n' "$d" "$name" >> $DIR/stage1.txt
-  done < $DIR/allnodes.txt
-  sort -n $DIR/stage1.txt > $DIR/stage1.tmp 2>/dev/null && mv $DIR/stage1.tmp $DIR/stage1.txt
 
   # ---- 决赛: 只当可用性闸门, 不再参与排名 ----
-  # 排名一律用初赛(gstatic generate_204): 它极其稳定, 同节点相邻两轮实测 151/152ms。
-  # 决赛目标是 gemini.google.com, 国内不可达、必须走代理, 抖动可达 2.3 倍
-  # (实测同节点两轮 908ms / 2108ms), 而切换阈值只有 50ms —— 拿它排名等于掷骰子。
-  # 后果: 历史 8 次切换里 4 次是劣化, 152ms 的节点被 656ms 的顶掉, 半小时后又切回来。
-  if [ -s $DIR/providers.json ]; then
-    # provider 模式: 单节点无法调 gemini 延迟接口, 跳过决赛闸门, 直接按初赛排序
-    cp $DIR/stage1.txt $DIR/top5d.txt
-    cut -f2 $DIR/top5d.txt > $DIR/top5.txt
-    cp $DIR/stage1.txt $DIR/stage2.txt
-    cut -f2 $DIR/stage2.txt > $DIR/stage2_names.txt
-  else
-  cp $DIR/stage1.txt $DIR/top5d.txt                   # v1.0: 闸门扩到全部候选(仍按初赛升序)
+  # 排名一律用初赛延迟。Gemini 只判断可用性，避免高抖动 URL 参与排序。
+  # v3.5: 优先一次组测速拿到全组 Gemini 结果；接口失败才逐节点测 Top N。
+  cp $DIR/stage1.txt $DIR/top5d.txt
   cut -f2 $DIR/top5d.txt > $DIR/top5.txt
   : > $DIR/stage2.txt
-  local gtotal=$(wc -l < $DIR/top5.txt 2>/dev/null)
-  [ -z "$gtotal" ] && gtotal=1
-  local gi=0
-  while read -r name; do
-    [ -z "$name" ] && continue
-    gi=$((gi+1))
-    set_progress "nodes" "Gemini 准入探测 ($gi/$gtotal)" $((60 + gi*10/gtotal))
-    d=$(node_delay "$name" "$gemini_url" 6000)
-    # 失败重试一次: 抖动是常态, 重试能滤掉大部分假阴性, 且只有失败时才多花时间
-    [ -z "$d" ] && d=$(node_delay "$name" "$gemini_url" 6000)
-    [ -n "$d" ] && printf '%s\t%s\n' "$d" "$name" >> $DIR/stage2.txt
-  done < $DIR/top5.txt
-  sort -n $DIR/stage2.txt > $DIR/stage2.tmp 2>/dev/null && mv $DIR/stage2.tmp $DIR/stage2.txt
-  cut -f2 $DIR/stage2.txt > $DIR/stage2_names.txt 2>/dev/null
+  if group_delay_snapshot "$gemini_url" 6000 > $DIR/stage2.txt; then
+    log run "Gemini 组闸门完成: $(wc -l < $DIR/stage2.txt) 个节点通过"
+  else
+    head -n "$finalists" $DIR/top5d.txt | cut -f2 > $DIR/finalists.txt
+    local gtotal=$(wc -l < $DIR/finalists.txt 2>/dev/null)
+    [ -z "$gtotal" ] && gtotal=1
+    local gi=0
+    while read -r name; do
+      [ -z "$name" ] && continue
+      gi=$((gi+1))
+      set_progress "nodes" "Gemini 准入探测 ($gi/$gtotal)" $((60 + gi*10/gtotal))
+      d=$(node_delay "$name" "$gemini_url" 6000)
+      [ -z "$d" ] && d=$(node_delay "$name" "$gemini_url" 6000)
+      [ -n "$d" ] && printf '%s\t%s\n' "$d" "$name" >> $DIR/stage2.txt
+    done < $DIR/finalists.txt
+    sort -n $DIR/stage2.txt > $DIR/stage2.tmp 2>/dev/null && mv $DIR/stage2.tmp $DIR/stage2.txt
   fi
+  cut -f2 $DIR/stage2.txt > $DIR/stage2_names.txt 2>/dev/null
+  t_gemini=$(date +%s)
 
   # 按初赛顺序过闸门, 第一个通过决赛的就是目标
   : > $DIR/best_order.txt
@@ -582,28 +796,57 @@ speedtest_full() {
   switched=0
   if [ "$do_switch_allowed" = "1" ] && [ -n "$best" ]; then
     if [ "$now" = "$best" ]; then
+      rm -f $DATA/switch_candidate 2>/dev/null
       log run "无需切换: $now 已是最快 (初赛 $bestd ms, 决赛 $bestfin)"
     else
-      dosw=1
-      # 比较依据同样换成初赛延迟。原先比的是决赛延迟, 当前节点一旦决赛探测超时
-      # (curd 为空) 就会被无脑换掉, 哪怕它初赛是全场最快 —— 这正是劣化切换的主因。
+      dosw=0
       curd1=$(awk -F '\t' -v n="$now" '$2==n{print $1; exit}' $DIR/stage1.txt 2>/dev/null)
       curdf=$(awk -F '\t' -v n="$now" '$2==n{print $1; exit}' $DIR/stage2.txt 2>/dev/null)
       curdfin="未通过"
       [ -n "$curdf" ] && curdfin="${curdf} ms"
-      if [ -n "$curd1" ]; then
-        if [ "$bestd" -ge $((curd1 - threshold)) ]; then
-          dosw=0
-          log run "保持当前: $now 初赛${curd1}ms/决赛${curdfin} vs 最快 $best 初赛${bestd}ms/决赛${bestfin} (阈值${threshold}ms)"
-        fi
+      if [ -z "$curd1" ]; then
+        # 当前节点已失效/被排除：立即切换，不受滞回与冷却限制。
+        dosw=1
+        log run "当前 $now 初筛无结果，立即切到 $best (初赛${bestd}ms)"
       else
-        log run "当前 $now 初赛无结果(失效或被排除), 将切到 $best (初赛${bestd}ms)"
+        gain=$((curd1 - bestd))
+        gain_ok=0
+        if [ "$gain" -ge "$threshold" ] && [ $((bestd * 100)) -le $((curd1 * (100 - need_gain_pct))) ]; then
+          gain_ok=1
+        fi
+        if [ "$gain_ok" = "1" ]; then
+          tsnow=$(date +%s)
+          prev_name=$(cut -f1 $DATA/switch_candidate 2>/dev/null)
+          prev_count=$(cut -f2 $DATA/switch_candidate 2>/dev/null); [ -z "$prev_count" ] && prev_count=0
+          prev_ts=$(cut -f3 $DATA/switch_candidate 2>/dev/null); [ -z "$prev_ts" ] && prev_ts=0
+          if [ "$prev_name" = "$best" ] && [ $((tsnow - prev_ts)) -le 1800 ]; then
+            cand_count=$((prev_count + 1))
+          else
+            cand_count=1
+          fi
+          printf '%s\t%s\t%s\n' "$best" "$cand_count" "$tsnow" > $DATA/switch_candidate
+          last_switch=$(cat $DATA/last_switch 2>/dev/null || echo 0)
+          if [ "$cand_count" -ge "$hysteresis" ] && [ $((tsnow - last_switch)) -ge "$need_cooldown" ]; then
+            dosw=1
+          else
+            log run "切换候选 $best 初赛${bestd}ms (当前${curd1}ms, 提升${gain}ms, 连续${cand_count}/${hysteresis}, 保持$((tsnow-last_switch))/${need_cooldown}s)"
+          fi
+        else
+          rm -f $DATA/switch_candidate 2>/dev/null
+          log run "保持当前: $now 初赛${curd1}ms/决赛${curdfin} vs 最快 $best 初赛${bestd}ms/决赛${bestfin} (提升不足: ${gain}ms / ${need_gain_pct}%)"
+        fi
       fi
-      if [ $dosw -eq 1 ]; then
-        curl -s -m 8 -X PUT -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' -d "{\"name\":\"$(json_esc "$best")\"}" "$API/proxies/$(urlenc "$group")" >/dev/null 2>&1
-        switched=1
-        # 日志补齐 curd1, 事后才分得清「真的更快」还是「当前节点决赛没测出来」
-        log run "已切换 $group: $now (初赛${curd1:-无}) -> $best (初赛${bestd}ms, 决赛${bestfin})"
+      if [ "$dosw" = "1" ]; then
+        oldnow="$now"
+        if switch_api "$best"; then
+          switched=1
+          now="$best"
+          date +%s > $DATA/last_switch
+          log run "已切换 $group: $oldnow (初赛${curd1:-无}) -> $best (初赛${bestd}ms, 决赛${bestfin})"
+        else
+          log run "切换失败: $group -> $best (API 未接受请求, 保持原节点)"
+        fi
+        rm -f $DATA/switch_candidate 2>/dev/null
       fi
     fi
   fi
@@ -611,6 +854,7 @@ speedtest_full() {
   # 分类测速 (视频/流媒体/AI)
   set_progress "sites" "分类测速(视频/流媒体/AI)" 78
   build_sites_json
+  t_sites=$(date +%s)
 
   set_progress "switch" "计算最快节点并切换" 90
 
@@ -618,16 +862,17 @@ speedtest_full() {
   # 同样 tmp+mv: 页面读的就是这个文件, 半截 JSON 会让 jsonfilter 直接报错。
   # （撕裂读实测数据见 build_nodes_json 的注释）
   local SJ=$DATA/status.json.tmp
-  printf '{"ts":%s,"group":"%s","now":"%s","switched":%s,"candidates":%s,"top":[' "$(date +%s)" "$(json_esc "$group")" "$(json_esc "$best")" "$switched" "$n_cand" > $SJ
+  printf '{"ts":%s,"duration":%s,"group":"%s","now":"%s","switched":%s,"candidates":%s,"top":[' "$(date +%s)" "$(( $(date +%s) - run_start ))" "$(json_esc "$group")" "$(json_esc "$now")" "$switched" "$n_cand" > $SJ
   i=0
   while IFS="$TAB" read -r d nm; do
     [ -z "$nm" ] && continue
     fd=$(awk -F '\t' -v n="$nm" '$2==n{print $1; exit}' $DIR/stage2.txt 2>/dev/null)
+    q=$(node_quality "$d" "$fd" "$nm")
     [ $i -gt 0 ] && printf ',' >> $SJ
     if [ -n "$fd" ]; then
-      printf '{"d":%s,"f":%s,"n":"%s"}' "$d" "$fd" "$(json_esc "$nm")" >> $SJ
+      printf '{"d":%s,"f":%s,"q":%s,"n":"%s"}' "$d" "$fd" "$q" "$(json_esc "$nm")" >> $SJ
     else
-      printf '{"d":%s,"f":null,"n":"%s"}' "$d" "$(json_esc "$nm")" >> $SJ
+      printf '{"d":%s,"f":null,"q":%s,"n":"%s"}' "$d" "$q" "$(json_esc "$nm")" >> $SJ
     fi
     i=$((i+1))
   done < $DIR/top5d.txt
@@ -643,6 +888,7 @@ speedtest_full() {
 
   sz=$(wc -c < $LOG 2>/dev/null || echo 0)
   [ "$sz" -gt 204800 ] && mv $LOG $LOG.old
+  log run "阶段耗时: 收集 $((t_collect-run_start))s, 组初筛 $((t_group-t_collect))s, JSON $((t_initial-t_group))s, Gemini $((t_gemini-t_initial))s, 分类 $((t_sites-t_gemini))s, 汇总 $(( $(date +%s)-t_sites ))s"
   set_progress "done" "测速完成" 100
   run_mark_clear
   # 记录本轮结束时刻: failover 据此避开测速后的探测拥塞尾巴(见其「静默期」判断)
@@ -656,10 +902,11 @@ write_backup_json() { # group now probed_count gemini_ok_count
   local group="$1" now="$2" probed="$3" gok="${4:-0}"
   local TAB=$(printf '\t')
   local j=0
-  printf '{"ts":%s,"group":"%s","now":"%s","probed":%s,"gemini_ok":%s,"list":[' "$(date +%s)" "$(json_esc "$group")" "$(json_esc "$now")" "$probed" "$gok" > $DATA/backup.json
+  local BJ=$DATA/backup.json.tmp
+  printf '{"ts":%s,"group":"%s","now":"%s","probed":%s,"gemini_ok":%s,"list":[' "$(date +%s)" "$(json_esc "$group")" "$(json_esc "$now")" "$probed" "$gok" > $BJ
   while IFS="$TAB" read -r d nm; do
     [ -z "$nm" ] && continue
-    [ $j -gt 0 ] && printf ',' >> $DATA/backup.json
+    [ $j -gt 0 ] && printf ',' >> $BJ
     # g = Gemini 决赛延迟；只有 Gemini 准入通过的节点才有这个字段
     local g=""
     if [ -f $DIR/bak_gemini.map ]; then
@@ -667,13 +914,14 @@ write_backup_json() { # group now probed_count gemini_ok_count
       g=$(awk -F'\t' -v n="$nm" '$1==n {print $2; exit}' $DIR/bak_gemini.map 2>/dev/null)
     fi
     if [ -n "$g" ]; then
-      printf '{"n":"%s","d":%s,"g":%s}' "$(json_esc "$nm")" "$d" "$g" >> $DATA/backup.json
+      printf '{"n":"%s","d":%s,"g":%s}' "$(json_esc "$nm")" "$d" "$g" >> $BJ
     else
-      printf '{"n":"%s","d":%s}' "$(json_esc "$nm")" "$d" >> $DATA/backup.json
+      printf '{"n":"%s","d":%s}' "$(json_esc "$nm")" "$d" >> $BJ
     fi
     j=$((j+1))
   done < $DIR/bak_top.txt
-  printf ']}' >> $DATA/backup.json
+  printf ']}' >> $BJ
+  mv $BJ $DATA/backup.json
   date +%s > $DATA/last_backup
 }
 
@@ -704,9 +952,12 @@ backup_do() {
   tr '{' '\n' < $DATA/nodes.json 2>/dev/null \
     | grep '"d":[0-9]*,"s":"ok"' \
     | sed 's#.*"n":"\([^"]*\)".*"d":\([0-9]*\).*#\2'"$TAB"'\1#' \
-    | sort -n | grep -vF "$curf" | cut -f2 | head -$probe > $DIR/bak_cand.txt
+    | sort -n > $DIR/bak_all.txt
+  filter_blocked_field 2 < $DIR/bak_all.txt \
+    | grep -vF "$curf" | cut -f2 | head -$probe > $DIR/bak_cand.txt
   [ -s $DIR/bak_cand.txt ] || {
-    grep -vF "$curf" $DATA/candidates.txt 2>/dev/null | head -$probe > $DIR/bak_cand.txt
+    cat $DATA/candidates.txt 2>/dev/null | filter_blocked_names \
+      | grep -vF "$curf" | head -$probe > $DIR/bak_cand.txt
   }
   [ -s $DIR/bak_cand.txt ] || { log backup "无候选节点, 跳过"; return 1; }
 
@@ -847,6 +1098,8 @@ gemini_failover() {
   local cur=$(api_get "/proxies/$(urlenc "$group")" | grep -o '"now":"[^"]*"' | head -1 | cut -d'"' -f4)
   grep -o '"n":"[^"]*","d":[0-9]*,"g":[0-9]*' $DATA/backup.json 2>/dev/null \
     | sed 's/"n":"//; s/","d":[^,]*,"g":/\t/' | sort -n -k2 > $DIR/gem_cand.txt
+  filter_blocked_field 1 < $DIR/gem_cand.txt > $DIR/gem_cand.f 2>/dev/null \
+    && mv $DIR/gem_cand.f $DIR/gem_cand.txt
   if [ ! -s $DIR/gem_cand.txt ]; then
     log gemini "备用名单中没有 Gemini 可用节点，跳过自动切换"
     return 1
@@ -856,8 +1109,18 @@ gemini_failover() {
     [ "$nm" = "$cur" ] && continue
     local vd=$(node_delay "$nm" "$gu" "$gt")
     if [ -n "$vd" ]; then
+      local swok=0
+      if [ -n "$KP_DRY_RUN" ]; then
+        swok=1
+        log gemini "DRY_RUN: 将切换到 $nm (Gemini ${vd}ms)"
+      elif switch_api "$nm"; then
+        swok=1
+      fi
+      if [ "$swok" != "1" ]; then
+        log gemini "切换失败: API 拒绝 $nm，继续尝试下一个候选"
+        continue
+      fi
       log gemini "自动切换: 当前节点 Gemini 失效 -> $nm (Gemini ${vd}ms)"
-      if [ -z "$KP_DRY_RUN" ]; then switchnode "$nm" >/dev/null 2>&1; else log gemini "DRY_RUN: 将切换到 $nm"; fi
       gemini_state_set last_switch "$now"
       gemini_state_set last_target "$nm"
       gemini_state_set cur_gemini_ok "1"
@@ -999,7 +1262,8 @@ failover_check() { # 断线自动故障转移
       fi
       grep -o '"n":"[^"]*","d":[0-9]*' $DATA/backup.json 2>/dev/null \
         | sed 's#"n":"##; s#","d".*##' > $DIR/bak_list_all.txt
-      awk '!seen[$0]++' $DIR/bak_list_g.txt $DIR/bak_list_all.txt > $DIR/bak_list.txt
+      awk '!seen[$0]++' $DIR/bak_list_g.txt $DIR/bak_list_all.txt > $DIR/bak_list.raw
+      filter_blocked_names < $DIR/bak_list.raw > $DIR/bak_list.txt
       # 不再「命中即 break、超阈值即丢弃」: 先把全部备用节点探一遍记下延迟,
       # 阈值内取最快的; 若全部超阈值但仍有响应, 降级取最快的 ——
       # 原逻辑是超阈值就丢、全丢光则放弃切换,
@@ -1036,10 +1300,12 @@ failover_check() { # 断线自动故障转移
     tr '{' '\n' < $DATA/nodes.json 2>/dev/null \
       | grep '"d":[0-9]*,"s":"ok"' \
       | sed 's#.*"n":"\([^"]*\)".*"d":\([0-9]*\).*#\2'"$TAB"'\1#' \
-      | sort -n | grep -vF "$cur" | cut -f2 | head -5 > $DIR/failover_list.txt
+      | sort -n > $DIR/failover_all.txt
+    filter_blocked_field 2 < $DIR/failover_all.txt \
+      | grep -vF "$cur" | cut -f2 | head -5 > $DIR/failover_list.txt
     [ -s $DIR/failover_list.txt ] || {
-      cp $DATA/candidates.txt $DIR/failover_list.txt 2>/dev/null
-      [ -s $DIR/failover_list.txt ] || cp $DIR/candidates.txt $DIR/failover_list.txt 2>/dev/null
+      cat $DATA/candidates.txt 2>/dev/null | filter_blocked_names > $DIR/failover_list.txt
+      [ -s $DIR/failover_list.txt ] || cat $DIR/candidates.txt 2>/dev/null | filter_blocked_names > $DIR/failover_list.txt
       grep -vF "$cur" $DIR/failover_list.txt > $DIR/failover_list.tmp 2>/dev/null && mv $DIR/failover_list.tmp $DIR/failover_list.txt
     }
     while read -r name; do
@@ -1052,19 +1318,30 @@ failover_check() { # 断线自动故障转移
   fi
 
   if [ -n "$best" ]; then
-    # 统一走 switchnode()，让 dry-run 与切换逻辑只有一处
-    if [ -z "$KP_DRY_RUN" ]; then switchnode "$best" >/dev/null 2>&1; else log failover "DRY_RUN: 将切换到 $best"; fi
-    date +%s > $DATA/last_failover
-    date +%s > $DATA/last_failover_switch
-    # 切到新节点后必须清掉旧节点的 Gemini 连续失败计数，
-    # 否则下一次 Gemini 自检会拿旧计数立刻再触发一次切换。
-    gemini_state_set fail_count "0"
-    # 切到新节点后是「尚未检测」，不是「Gemini 失效」；前端据此显示「未检测」。
-    gemini_state_set cur_gemini_ok "unknown"
-    gemini_state_set last_target "$best"
-    # 备用名单已被消耗 (切换目标成了新的当前节点), 下一分钟立刻重新预选
-    rm -f $DATA/last_backup 2>/dev/null
-    log failover "已故障转移($bsrc): $cur -> $best ($bestd ms)"
+    # 统一走 switch_api()，让 dry-run 与切换逻辑只有一处；并确认 API 真的接受。
+    local swok=0
+    if [ -n "$KP_DRY_RUN" ]; then
+      swok=1; log failover "DRY_RUN: 将切换到 $best"
+    elif switch_api "$best"; then
+      swok=1
+    fi
+    if [ "$swok" = "1" ]; then
+      date +%s > $DATA/last_failover
+      date +%s > $DATA/last_failover_switch
+      # 切到新节点后必须清掉旧节点的 Gemini 连续失败计数，
+      # 否则下一次 Gemini 自检会拿旧计数立刻再触发一次切换。
+      gemini_state_set fail_count "0"
+      # 切到新节点后是「尚未检测」，不是「Gemini 失效」；前端据此显示「未检测」。
+      gemini_state_set cur_gemini_ok "unknown"
+      gemini_state_set last_target "$best"
+      # 备用名单已被消耗 (切换目标成了新的当前节点), 下一分钟立刻重新预选
+      rm -f $DATA/last_backup 2>/dev/null
+      log failover "已故障转移($bsrc): $cur -> $best ($bestd ms)"
+    else
+      local short=$cd; [ "$short" -gt 30 ] && short=30
+      printf '%s\n' "$(( now - (cd - short) ))" > $DATA/last_failover
+      log failover "切换失败: $cur -> $best (API 拒绝), ${short}s 后重试"
+    fi
   else
     # 切换失败只压短冷却: 原逻辑在这里同样写满 failover_cooldown(默认120s),
     # 结果是最需要重试的时刻反而等待最久。失败后 30 秒即重试。
@@ -1079,7 +1356,7 @@ failover_check() { # 断线自动故障转移
 cron_apply() {
   local iv
   iv=$(get interval); [ -z "$iv" ] && iv=30
-  sed -i '/ocspeed-auto/d; /ocspeed-failover/d; /ocspeed-backup/d; /ocspeed-gemini/d; /speedswitch.sh run/d; /speedswitch.sh failover/d; /speedswitch.sh backup/d; /speedswitch.sh gemini /d' /etc/crontabs/root 2>/dev/null
+  sed -i '/ocspeed-auto/d; /ocspeed-failover/d; /ocspeed-backup/d; /ocspeed-gemini/d; /ocspeed-claude/d; /speedswitch.sh run/d; /speedswitch.sh failover/d; /speedswitch.sh backup/d; /speedswitch.sh gemini /d; /speedswitch.sh claudecheck/d' /etc/crontabs/root 2>/dev/null
   if [ "$(get enabled)" = "1" ]; then
     echo "#ocspeed-auto" >> /etc/crontabs/root
     echo "*/$iv * * * * /usr/libexec/openclash-helper/speedswitch.sh run >>/var/log/ocspeed.log 2>&1" >> /etc/crontabs/root
@@ -1099,6 +1376,14 @@ cron_apply() {
   if [ "$(get gemini_backup_enable)" = "1" ]; then
     echo "#ocspeed-gemini" >> /etc/crontabs/root
     echo "* * * * * /usr/libexec/openclash-helper/speedswitch.sh gemini >>/var/log/ocspeed.log 2>&1" >> /etc/crontabs/root
+  fi
+  # Claude 完整检测独立调度，默认 60 分钟；与测速轮次解耦。
+  if [ "$(get claude_auto)" != "0" ]; then
+    civ=$(get claude_interval); [ -z "$civ" ] && civ=60
+    case "$civ" in ''|*[!0-9]*) civ=60 ;; esac
+    [ "$civ" -lt 5 ] && civ=5
+    echo "#ocspeed-claude" >> /etc/crontabs/root
+    echo "*/$civ * * * * /usr/libexec/openclash-helper/speedswitch.sh claudecheck >>/var/log/ocspeed.log 2>&1" >> /etc/crontabs/root
   fi
   /etc/init.d/cron restart >/dev/null 2>&1
 }
@@ -1130,6 +1415,14 @@ web_status() {
   echo -n '"last_gemini_target":"'; echo -n "$(json_esc "$(gemini_state_get last_target)")"; echo '",'
   echo -n '"interval":"'; echo -n "$(get interval)"; echo '",'
   echo -n '"threshold":"'; echo -n "$(get threshold)"; echo '",'
+  echo -n '"finalists":"'; echo -n "$(get finalists)"; echo '",'
+  echo -n '"site_nodes":"'; echo -n "$(get site_nodes)"; echo '",'
+  echo -n '"parallel":"'; echo -n "$(get parallel)"; echo '",'
+  echo -n '"min_gain_pct":"'; echo -n "$(get min_gain_pct)"; echo '",'
+  echo -n '"hysteresis":"'; echo -n "$(get hysteresis)"; echo '",'
+  echo -n '"switch_cooldown":"'; echo -n "$(get switch_cooldown)"; echo '",'
+  echo -n '"claude_auto":'; [ "$(get claude_auto)" != "0" ] && echo 'true,' || echo 'false,'
+  echo -n '"claude_interval":"'; echo -n "$(get claude_interval)"; echo '",'
   echo -n '"group":"'; echo -n "$(json_esc "$(get group)")"; echo '",'
   echo -n '"test_url":"'; echo -n "$(json_esc "$(get test_url)")"; echo '",'
   echo -n '"gemini_url":"'; echo -n "$(json_esc "$(get gemini_url)")"; echo '",'
@@ -1177,10 +1470,20 @@ testnode() {
   printf ']}'
 }
 
-switchnode() {
+switch_api() { # name -> 0 if mihomo accepted the selection
   local name="$1"
   local group=$(get group); [ -z "$group" ] && group='宝贝云'
-  curl -s -m 8 -X PUT -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' -d "{\"name\":\"$(json_esc "$name")\"}" "$API/proxies/$(urlenc "$group")"
+  local code
+  code=$(curl -s -m 8 -o /dev/null -w '%{http_code}' -X PUT \
+    -H "Authorization: Bearer $SECRET" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"$(json_esc "$name")\"}" "$API/proxies/$(urlenc "$group")" 2>/dev/null)
+  case "$code" in 200|204) return 0 ;; esac
+  log run "切换 API 返回 HTTP $code (目标 $name)"
+  return 1
+}
+
+switchnode() {
+  switch_api "$1"
 }
 
 # ---- Claude 出口 IP 风控自检 ----
@@ -1279,7 +1582,7 @@ case "$1" in
   geminicheck) rm -f $DIR/gemini_check_result.json; gemini_check force; cat $DIR/gemini_check_result.json 2>/dev/null || echo '{"ok":true,"checked":false}' ;;
   geminifailover) gemini_failover; echo '{"ok":true}' ;;
   geministate) cat $DATA/gemini_state 2>/dev/null || echo '' ;;
-  claudecheck) rm -f $DIR/claude_check.json; claude_check; cat $DIR/claude_check.json 2>/dev/null || echo '{"ok":true,"checked":0}' ;;
+  claudecheck) if [ -x /usr/libexec/openclash-helper/claudecheck.sh ]; then /usr/libexec/openclash-helper/claudecheck.sh >/dev/null; cat $DIR/claude_check.json 2>/dev/null || echo '{"ok":false,"busy":true,"msg":"Claude 检测未返回结果"}'; else rm -f $DIR/claude_check.json; claude_check; cat $DIR/claude_check.json 2>/dev/null || echo '{"ok":true,"checked":0}'; fi ;;
   clauderesult) cat $DIR/claude_check.json 2>/dev/null || echo '{"ok":true,"checked":0}' ;;
   backup)  backup_select ;;
   backupnow) if run_busy; then

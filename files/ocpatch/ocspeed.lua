@@ -25,11 +25,83 @@ function index()
 	entry({"admin", "services", "openclash", "ocspeed", "geminicheck"}, post("action_geminicheck")).leaf = true
 	entry({"admin", "services", "openclash", "ocspeed", "claudecheck"}, post("action_claudecheck")).leaf = true
 	entry({"admin", "services", "openclash", "ocspeed", "clauderesult"}, call("action_clauderesult")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "claudeconfig"}, call("action_claudeconfig")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "claudesave"}, post("action_claudesave")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "claudeclear"}, post("action_claudeclear")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "claudehistory"}, call("action_claudehistory")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "mark"}, post("action_mark")).leaf = true
+	entry({"admin", "services", "openclash", "ocspeed", "preset"}, post("action_preset")).leaf = true
 end
 
 local SCRIPT = "/usr/libexec/openclash-helper/speedswitch.sh"
 -- 分类测速结果（speedswitch.sh 的 build_sites_json 写）
 local SITES_JSON = "/etc/openclash-helper/sites.json"
+-- Claude 完整检测的凭据与历史。凭据仅保存在路由器本地，权限 0600，
+-- 永不写入日志或返回给浏览器；页面只拿到 configured/fingerprint。
+local CLAUDE_CFG = "/etc/openclash-helper/claude_credentials"
+local CLAUDE_HIST = "/etc/openclash-helper/claude_history.jsonl"
+-- 节点标记：收藏(fav) / 屏蔽(block)。屏蔽节点不参与自动测速切换，
+-- 收藏节点在同延迟档内优先。仅保存在路由器本地，不写入日志。
+local NODE_MARKS = "/etc/openclash-helper/node_marks.json"
+
+local function claude_read_cfg()
+	local out = {}
+	local f = io.open(CLAUDE_CFG, "r")
+	if not f then return out end
+	for line in f:lines() do
+		local k, v = line:match("^([A-Z_]+)=(.*)$")
+		if k and v then out[k] = v end
+	end
+	f:close()
+	return out
+end
+
+local function claude_json_string(s)
+	return '"' .. tostring(s or ""):gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("[\r\n\t]", "") .. '"'
+end
+
+local function claude_fingerprint(s)
+	if not s or s == "" then return "" end
+	return tostring(s):sub(-4)
+end
+
+-- 读取节点标记。文件损坏/不存在时返回空集合，不影响页面渲染。
+local function marks_read()
+	local out = { fav = {}, block = {} }
+	local f = io.open(NODE_MARKS, "r")
+	if not f then return out end
+	local body = f:read("*a")
+	f:close()
+	local ok, d = pcall(function() return require("luci.jsonc").parse(body) end)
+	if ok and type(d) == "table" then
+		if type(d.fav) == "table" then
+			for _, n in ipairs(d.fav) do out.fav[tostring(n)] = true end
+		end
+		if type(d.block) == "table" then
+			for _, n in ipairs(d.block) do out.block[tostring(n)] = true end
+		end
+	end
+	return out
+end
+
+local function marks_write(fav, block)
+	local jsonc = require "luci.jsonc"
+	local fs = require "nixio.fs"
+	fs.mkdirr("/etc/openclash-helper")
+	local function arr(t)
+		local a = {}
+		for n in pairs(t) do a[#a + 1] = n end
+		table.sort(a)
+		return a
+	end
+	local body = jsonc.stringify({ fav = arr(fav), block = arr(block) })
+	local tmp = NODE_MARKS .. ".tmp"
+	local f = io.open(tmp, "w")
+	if not f then return false end
+	f:write(body)
+	f:close()
+	return os.rename(tmp, NODE_MARKS) and true or false
+end
 
 -- 延迟分级 → CSS 类名。原先各处写死 #12864b/#b45309/#c62828（浅色底配色），
 -- 在深色主题下对比度不够，且换肤色要改四处 Lua。统一收敛到 g/y/r/x 四个类，
@@ -41,6 +113,16 @@ function latency_class(d)
 	if d < 500 then return "g" end
 	if d < 1000 then return "y" end
 	return "r"
+end
+
+-- 与 speedswitch.sh 的 latency_quality 保持一致，供旧 status.json 兜底。
+local function latency_quality_lite(d)
+	d = tonumber(d)
+	if not d then return 0 end
+	if d <= 150 then return 100 end
+	if d <= 400 then return math.floor(100 - (d - 150) * 30 / 250) end
+	if d <= 1000 then return math.floor(70 - (d - 400) * 40 / 600) end
+	return math.max(0, math.floor(30 - (d - 1000) * 30 / 2000))
 end
 
 -- 热力档位 → 底色深浅（h4 最快 … h1 最慢，h0 超时无底色）。
@@ -69,6 +151,7 @@ local DEFAULTS = {
 	failover_enable    = "0",
 	failover_cooldown  = "120",
 	failover_threshold = "3000",
+	failover_quiet     = "90",
 	backup_enable      = "1",
 	backup_interval    = "90",
 	backup_probe       = "8",
@@ -78,7 +161,20 @@ local DEFAULTS = {
 	gemini_backup_timeout   = "6000",
 	gemini_check_interval   = "5",
 	gemini_fail_count       = "2",
-	gemini_switch_cooldown  = "300"
+	gemini_switch_cooldown  = "300",
+	-- v3.5 智能测速：组测速优先，决赛/分类只测 Top N，切换带滞回与冷却
+	finalists       = "6",
+	site_nodes      = "3",
+	parallel        = "6",
+	min_gain_pct    = "10",
+	hysteresis      = "2",
+	switch_cooldown = "300",
+	-- 粘性切换：尽量保持当前出口 IP，避免频繁换 IP 触发风控
+	sticky_enable       = "1",
+	sticky_min_interval = "1800",
+	sticky_gain_pct     = "20",
+	claude_auto     = "1",
+	claude_interval = "60"
 }
 
 local function esc_html(s)
@@ -108,6 +204,18 @@ local function build_parts(filt)
 	local jsonc = require "luci.jsonc"
 	local uci = require "luci.model.uci"
 	local p = {}
+	local marks = marks_read()
+	-- 状态文件在节点表与状态卡片两处都要用，只解析一次。
+	local st0 = jsonc.parse(fs.readfile("/etc/openclash-helper/status.json") or "null")
+	local gmap, qmap = {}, {}
+	if st0 and type(st0.top) == "table" then
+		for _, t in ipairs(st0.top) do
+			if t.n then
+				gmap[t.n] = t.f
+				if t.q then qmap[t.n] = t.q end
+			end
+		end
+	end
 
 	-- 1. 节点表数据 (nodes.json)
 	local rows, summary, tsh = "", "尚未测速", ""
@@ -130,12 +238,21 @@ local function build_parts(filt)
 					local scls = x.s == "ok" and "st-ok" or (x.s == "dead" and "st-dead" or "st-fake")
 					local delay = x.d and (x.d .. " ms") or "超时"
 				local dnum = x.d and tostring(x.d) or "999999"
+				-- 节点表与排行榜显示同一套质量分：status.json 的 q 含 Gemini 与分类
+				-- 可用性加成，nodes.json 只有延迟分。不覆盖会让同一个节点在两张表里
+				-- 显示 99 / 100 两个分数。
+				local qv = tonumber(qmap[x.n] or x.q) or 0
+			local qcls = qv >= 80 and "q-good" or (qv >= 50 and "q-mid" or "q-bad")
 				-- 假节点是按排除关键词判定的订阅方公告/流量信息，不是真实节点，视觉上弱化
 				local cls = x.s == "fake" and "node-row junk" or "node-row"
-				rows = rows .. '<tr class="' .. cls .. '" data-name="' .. esc_html(x.n) .. '" title="点击测速并切换">'
+				local mk, mcls = "", ""
+				if marks.fav[x.n] then mk, mcls = "fav", " marked-fav"
+				elseif marks.block[x.n] then mk, mcls = "block", " marked-block" end
+				rows = rows .. '<tr class="' .. cls .. mcls .. '" data-mark="' .. mk .. '" data-name="' .. esc_html(x.n) .. '" data-q="' .. tostring(qv) .. '" data-status="' .. x.s .. '" data-type="' .. esc_html(x.t) .. '" data-delay="' .. dnum .. '" data-gemini="' .. (gmap[x.n] and tostring(gmap[x.n]) or "") .. '" title="点击查看节点详情">'
 						.. '<td class="c-node">' .. esc_html(x.n) .. '</td>'
 						.. '<td>' .. esc_html(x.t) .. '</td>'
 						.. '<td class="d" data-v="' .. dnum .. '">' .. delay .. '</td>'
+						.. '<td class="qcell ' .. qcls .. '" data-v="' .. tostring(qv) .. '"><span class="qbar"><i style="width:' .. tostring(qv) .. '%"></i></span><em>' .. tostring(qv) .. '</em></td>'
 						.. '<td class="' .. scls .. '">' .. stxt .. '</td></tr>'
 				end
 			end
@@ -311,7 +428,10 @@ local function build_parts(filt)
 			-- 而排名用 CSS 渲染而不是塞进文本，是为了不污染按节点名排序时的 textContent。
 			-- data-heat 让 decorateAll 跳过这些格子：分类表用底色表达快慢，
 			-- 再叠 30 根延迟条只会糊成一片。
-			b = b .. '<tr class="node-row" data-name="' .. esc_html(r.n) .. '" title="点击测速并切换">'
+			local mk, mcls = "", ""
+			if marks.fav[r.n] then mk, mcls = "fav", " marked-fav"
+			elseif marks.block[r.n] then mk, mcls = "block", " marked-block" end
+			b = b .. '<tr class="node-row' .. mcls .. '" data-mark="' .. mk .. '" data-name="' .. esc_html(r.n) .. '" title="点击测速并切换">'
 				.. '<td class="c-node" data-rk="' .. (rank[i] and tostring(rank[i]) or "") .. '">'
 				.. esc_html(r.n) .. '</td>'
 			for n, k in ipairs(cols) do
@@ -379,18 +499,23 @@ local function build_parts(filt)
 	-- v3.3: top 里的 d 是初赛(gstatic)延迟, 也就是排名依据; f 是决赛(gemini)延迟,
 	-- 只作为可用性闸门的结果展示, null 表示未通过。排名不再看决赛 —— 决赛走代理
 	-- 抖动可达 2.3 倍, 用它排名会让最快的节点被更慢的顶掉。
-	local top_table = '<tr><td colspan="3" class="muted">暂无数据，点击测速</td></tr>'
+	local top_table = '<tr><td colspan="4" class="muted">暂无数据，点击测速</td></tr>'
 	if st and st.top and #st.top > 0 then
 		top_table = ""
 		for i, t in ipairs(st.top) do
 			local d = t.d or 0
+			local qv = tonumber(t.q) or latency_quality_lite(d)
+			local qcls = qv >= 80 and "q-good" or (qv >= 50 and "q-mid" or "q-bad")
 			local lv = latency_class(d)
-			-- 决赛延迟塞进 tooltip: 加列会动表头, 不改结构更稳
-			local tip = (t.f and ("决赛 " .. tostring(t.f) .. " ms") or "决赛未通过(不影响排名)")
-				.. " · 点击测速并切换"
-			top_table = top_table .. '<tr class="node-row" data-name="' .. esc_html(t.n) .. '" title="' .. esc_html(tip) .. '">'
+			local tip = (t.f and ("Gemini " .. tostring(t.f) .. " ms") or "Gemini 未通过")
+				.. " · 点击查看节点详情"
+			local mk, mcls = "", ""
+			if marks.fav[t.n] then mk, mcls = "fav", " marked-fav"
+			elseif marks.block[t.n] then mk, mcls = "block", " marked-block" end
+			top_table = top_table .. '<tr class="node-row' .. mcls .. '" data-mark="' .. mk .. '" data-name="' .. esc_html(t.n) .. '" data-q="' .. tostring(qv) .. '" data-delay="' .. tostring(d) .. '" data-gemini="' .. tostring(t.f or "") .. '" title="' .. esc_html(tip) .. '">'
 				.. '<td>' .. i .. '</td><td class="c-node">' .. esc_html(t.n) .. '</td>'
-				.. '<td class="d ' .. lv .. '" data-v="' .. tostring(d) .. '">' .. d .. ' ms</td></tr>'
+				.. '<td class="d ' .. lv .. '" data-v="' .. tostring(d) .. '">' .. d .. ' ms</td>'
+				.. '<td class="qcell ' .. qcls .. '" data-v="' .. tostring(qv) .. '"><span class="qbar"><i style="width:' .. tostring(qv) .. '%"></i></span><em>' .. tostring(qv) .. '</em></td></tr>'
 		end
 	end
 
@@ -446,11 +571,16 @@ function action_page()
 	local fs = require "nixio.fs"
 	local jsonc = require "luci.jsonc"
 
-	-- 刷新页面即重新测速: 无测速在跑且距上次测速>60秒才触发
+	-- 刷新页面不再每次都触发测速：v3.5 起按「测速间隔」节流。
+	-- 旧逻辑是距上次测速 >60 秒就自动跑一轮，频繁刷新会不断换出口 IP，
+	-- 既违背粘性切换，也容易触发目标站风控。定时测速交给 cron。
+	local uci0 = require("luci.model.uci").cursor()
+	local intv_sec = (tonumber(uci0:get("ocspeed", "main", "interval")) or 30) * 60
+	if intv_sec < 300 then intv_sec = 300 end
 	local need_test = not is_busy()
 	if need_test then
 		local nd = jsonc.parse(fs.readfile("/etc/openclash-helper/nodes.json") or "null")
-		if nd and nd.ts and (os.time() - tonumber(nd.ts)) < 60 then need_test = false end
+		if nd and nd.ts and (os.time() - tonumber(nd.ts)) < intv_sec then need_test = false end
 	end
 	if need_test then
 		luci.sys.call("( " .. SCRIPT .. " run >/dev/null 2>&1 & )")
@@ -541,6 +671,11 @@ function action_page()
 		f_testsites  = esc_html(uval(ug2, "testsites")),
 		f_fo_threshold = esc_html(uval(ug2, "failover_threshold")),
 		f_fo_cooldown  = esc_html(uval(ug2, "failover_cooldown")),
+		f_fo_quiet     = esc_html(uval(ug2, "failover_quiet")),
+		f_sticky_enable = esc_html(uval(ug2, "sticky_enable")),
+		f_sticky_min_interval = esc_html(uval(ug2, "sticky_min_interval")),
+		f_sticky_gain_pct = esc_html(uval(ug2, "sticky_gain_pct")),
+		sticky_checked = (uval(ug2, "sticky_enable") == "1") and " checked" or "",
 		f_backup_interval = esc_html(uval(ug2, "backup_interval")),
 		f_backup_probe    = esc_html(uval(ug2, "backup_probe")),
 		f_backup_keep     = esc_html(uval(ug2, "backup_keep")),
@@ -548,7 +683,15 @@ function action_page()
 		f_gemini_check_interval  = esc_html(uval(ug2, "gemini_check_interval")),
 		f_gemini_fail_count      = esc_html(uval(ug2, "gemini_fail_count")),
 		f_gemini_switch_cooldown = esc_html(uval(ug2, "gemini_switch_cooldown")),
-		gemini_checked = (ug2:get("ocspeed", "main", "gemini_backup_enable") == "1") and " checked" or ""
+		f_finalists       = esc_html(uval(ug2, "finalists")),
+		f_site_nodes      = esc_html(uval(ug2, "site_nodes")),
+		f_parallel        = esc_html(uval(ug2, "parallel")),
+		f_min_gain_pct    = esc_html(uval(ug2, "min_gain_pct")),
+		f_hysteresis      = esc_html(uval(ug2, "hysteresis")),
+		f_switch_cooldown = esc_html(uval(ug2, "switch_cooldown")),
+		f_claude_interval = esc_html(uval(ug2, "claude_interval")),
+		gemini_checked = (ug2:get("ocspeed", "main", "gemini_backup_enable") == "1") and " checked" or "",
+		claude_checked = (ug2:get("ocspeed", "main", "claude_auto") ~= "0") and " checked" or ""
 	})
 end
 
@@ -629,6 +772,7 @@ function action_save()
 	set("testsites")
 	set("failover_threshold")
 	set("failover_cooldown")
+	set("failover_quiet")
 	set("backup_interval")
 	set("backup_probe")
 	set("backup_keep")
@@ -636,6 +780,15 @@ function action_save()
 	set("gemini_check_interval")
 	set("gemini_fail_count")
 	set("gemini_switch_cooldown")
+	set("finalists")
+	set("site_nodes")
+	set("parallel")
+	set("min_gain_pct")
+	set("hysteresis")
+	set("switch_cooldown")
+	set("sticky_min_interval")
+	set("sticky_gain_pct")
+	set("claude_interval")
 	-- 复选框：未勾选时浏览器不提交，需显式置 0
 	local fo = luci.http.formvalue("failover_enable")
 	uci:set("ocspeed", "main", "failover_enable", (fo == "1") and "1" or "0")
@@ -645,6 +798,12 @@ function action_save()
 	-- Gemini 感知自动切换总开关
 	local gb = luci.http.formvalue("gemini_backup_enable")
 	uci:set("ocspeed", "main", "gemini_backup_enable", (gb == "1") and "1" or "0")
+	-- 粘性切换总开关：开启后更长保持时间 + 更高提升门槛，减少出口 IP 变化
+	local st = luci.http.formvalue("sticky_enable")
+	uci:set("ocspeed", "main", "sticky_enable", (st == "1") and "1" or "0")
+	-- Claude 独立定时检测（与测速轮次解耦，避免拖长主测速流程）
+	local ca = luci.http.formvalue("claude_auto")
+	uci:set("ocspeed", "main", "claude_auto", (ca == "1") and "1" or "0")
 	uci:commit("ocspeed")
 	-- 无条件重建 crontab：改 backup_enable 要增删那一行，不用等 enabled 状态
 	luci.sys.call(SCRIPT .. (uci:get("ocspeed", "main", "enabled") == "1" and " enable" or " disable") .. " >/dev/null 2>&1")
@@ -682,8 +841,8 @@ function action_geminicheck()
 	luci.http.write(out)
 end
 
--- 出口 IP 的 Claude 风控自检：同步执行探测脚本，返回结构化 JSON。
--- 探测只读、不携带账号凭据；结果同时落盘供页面刷新时直接读取。
+-- Claude 完整检测：同步执行只读探测脚本，返回结构化 JSON。
+-- 凭据只从本地 0600 文件读取，不写入日志；结果落盘供刷新时直接读取。
 function action_claudecheck()
 	local out = luci.sys.exec(SCRIPT .. " claudecheck 2>/dev/null")
 	if out == nil or out == "" then
@@ -699,6 +858,122 @@ function action_clauderesult()
 	local body = fs.readfile("/tmp/ocspeed/claude_check.json")
 	luci.http.prepare_content("application/json; charset=utf-8")
 	luci.http.write(body or '{"ok":true,"checked":0}')
+end
+
+-- 仅返回凭据是否配置与末四位，绝不回传原始 Key/Cookie/Token。
+function action_claudeconfig()
+	local c = claude_read_cfg()
+	local out = '{"ok":true,"api":' .. tostring(c.API_KEY and true or false)
+		.. ',"web":' .. tostring(c.SESSION_KEY and true or false)
+		.. ',"oauth":' .. tostring(c.OAUTH_TOKEN and true or false)
+		.. ',"api_fp":' .. claude_json_string(claude_fingerprint(c.API_KEY))
+		.. ',"web_fp":' .. claude_json_string(claude_fingerprint(c.SESSION_KEY))
+		.. ',"oauth_fp":' .. claude_json_string(claude_fingerprint(c.OAUTH_TOKEN)) .. '}'
+	luci.http.prepare_content("application/json; charset=utf-8")
+	luci.http.write(out)
+end
+
+-- 保存只读检测凭据。空字段表示保留原值；清除全部由 claudeclear 完成。
+function action_claudesave()
+	local fs = require "nixio.fs"
+	local c = claude_read_cfg()
+	local limits = { API_KEY = 500, SESSION_KEY = 1000, EXTRA_COOKIES = 4000, OAUTH_TOKEN = 2000 }
+	local names = { "API_KEY", "SESSION_KEY", "EXTRA_COOKIES", "OAUTH_TOKEN" }
+	for _, name in ipairs(names) do
+		local v = luci.http.formvalue(name:lower()) or luci.http.formvalue(name)
+		if v and v ~= "" then
+			v = v:gsub("[\r\n]", "")
+			if #v > limits[name] then
+				luci.http.prepare_content("application/json; charset=utf-8")
+				luci.http.write('{"ok":false,"msg":"凭据长度超出允许范围"}')
+				return
+			end
+			c[name] = v
+		end
+	end
+	luci.sys.call("mkdir -p /etc/openclash-helper")
+	local lines = {}
+	for _, name in ipairs(names) do
+		if c[name] and c[name] ~= "" then lines[#lines + 1] = name .. "=" .. c[name] end
+	end
+	fs.writefile(CLAUDE_CFG, table.concat(lines, "\n") .. "\n")
+	luci.sys.call("chmod 600 " .. CLAUDE_CFG .. " 2>/dev/null")
+	luci.http.prepare_content("application/json; charset=utf-8")
+	luci.http.write('{"ok":true}')
+end
+
+function action_claudeclear()
+	local fs = require "nixio.fs"
+	fs.unlink(CLAUDE_CFG)
+	luci.http.prepare_content("application/json; charset=utf-8")
+	luci.http.write('{"ok":true}')
+end
+
+function action_claudehistory()
+	local fs = require "nixio.fs"
+	local body = fs.readfile(CLAUDE_HIST)
+	luci.http.prepare_content("text/plain; charset=utf-8")
+	luci.http.write(body or "")
+end
+
+-- 收藏 / 屏蔽节点。mark=fav|block|none；只写本地标记文件，不触碰 OpenClash 配置。
+function action_mark()
+	local name = luci.http.formvalue("name") or ""
+	local mark = luci.http.formvalue("mark") or ""
+	name = name:gsub("[\r\n]", ""):sub(1, 200)
+	if name == "" then
+		luci.http.prepare_content("application/json; charset=utf-8")
+		luci.http.write('{"ok":false,"msg":"缺少节点名"}')
+		return
+	end
+	if mark ~= "fav" and mark ~= "block" then mark = "none" end
+	local m = marks_read()
+	m.fav[name] = nil
+	m.block[name] = nil
+	if mark == "fav" then m.fav[name] = true
+	elseif mark == "block" then m.block[name] = true end
+	if not marks_write(m.fav, m.block) then
+		luci.http.prepare_content("application/json; charset=utf-8")
+		luci.http.write('{"ok":false,"msg":"标记文件写入失败"}')
+		return
+	end
+	luci.http.prepare_content("application/json; charset=utf-8")
+	luci.http.write('{"ok":true,"mark":"' .. mark .. '"}')
+end
+
+-- 一键推荐配置：只覆盖调优项，保留用户自己的策略组、测速 URL 与排除词。
+-- 目的是一次把 v3.5 的推荐值（防抖 + 粘性 + 并发）落到全部相关配置项。
+function action_preset()
+	local uci = require("luci.model.uci").cursor()
+	local fs = require "nixio.fs"
+	if not fs.access("/etc/config/ocspeed") then
+		fs.writefile("/etc/config/ocspeed", "config ocspeed 'main'\n")
+	end
+	local keep = { "group", "test_url", "gemini_url", "sites", "testsites", "exclude" }
+	local saved = {}
+	for _, k in ipairs(keep) do saved[k] = uci:get("ocspeed", "main", k) end
+	local REC = {
+		interval = "30", threshold = "80", timeout = "4000",
+		failover_enable = "1", failover_threshold = "3000",
+		failover_cooldown = "300", failover_quiet = "90",
+		backup_enable = "1", backup_interval = "90", backup_probe = "8", backup_keep = "3",
+		gemini_backup_enable = "1", gemini_backup_timeout = "6000",
+		gemini_check_interval = "5", gemini_fail_count = "2", gemini_switch_cooldown = "600",
+		finalists = "6", site_nodes = "3", parallel = "6",
+		min_gain_pct = "15", hysteresis = "2", switch_cooldown = "900",
+		sticky_enable = "1", sticky_min_interval = "1800", sticky_gain_pct = "25",
+		claude_auto = "1", claude_interval = "60"
+	}
+	for k, v in pairs(REC) do uci:set("ocspeed", "main", k, v) end
+	for _, k in ipairs(keep) do
+		local v = saved[k]
+		if v == nil or v == "" then v = DEFAULTS[k] or "" end
+		uci:set("ocspeed", "main", k, v)
+	end
+	uci:commit("ocspeed")
+	luci.sys.call(SCRIPT .. (uci:get("ocspeed", "main", "enabled") == "1" and " enable" or " disable") .. " >/dev/null 2>&1")
+	luci.http.prepare_content("application/json; charset=utf-8")
+	luci.http.write('{"ok":true,"msg":"已应用推荐配置"}')
 end
 
 function action_nodetest()

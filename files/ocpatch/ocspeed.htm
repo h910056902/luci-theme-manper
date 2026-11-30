@@ -1154,6 +1154,21 @@
   display: flex;
   gap: 12px;
   align-items: center;
+  flex-wrap: wrap;
+}
+.ocspeed-body .cfgact #saveHint {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.ocspeed-body .nd-actions #ndFav.on {
+  border-color: #e6a700;
+  color: #e6a700;
+  background: rgba(230, 167, 0, .1);
+}
+.ocspeed-body .nd-actions #ndBlock.on {
+  border-color: var(--status-bad);
+  color: var(--status-bad);
+  background: var(--status-bad-bg, rgba(198, 40, 40, .1));
 }
 
 /* 终端/日志 (Console Log) */
@@ -1897,7 +1912,7 @@
       <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
       <circle cx="12" cy="12" r="4"/>
     </svg>
-    <h1>Clash 自动测速切换<span class="ver" title="页面部署时间；若刷新后时间不变，说明浏览器用了缓存">v1.0 · <%=ver%></span></h1>
+    <h1>Clash 自动测速切换<span class="ver" title="页面部署时间；若刷新后时间不变，说明浏览器用了缓存">v3.5 · <%=ver%></span></h1>
   </div>
   
   <span class="live"><span class="ld"></span><span id="liveLabel">实时</span></span>
@@ -1969,37 +1984,74 @@
 
 <section class="panel claude-panel" id="claudePanel">
   <div class="ph">
-    <b>Claude 出口风控检测</b>
+    <b>Claude 完整健康检测</b>
     <span class="muted" id="claudeTs">未检测</span>
-    <button id="btnClaudeCheck" class="mini">检测出口 IP</button>
+    <button id="btnClaudeQuick" class="mini">快速重检</button>
+    <button id="btnClaudeCheck" class="mini primary">完整检测</button>
   </div>
   <div class="claude-summary">
     <div class="claude-score" id="claudeScore">--</div>
     <div class="claude-meta">
       <b id="claudeVerdict">尚未检测</b>
-      <span id="claudeIp">点击右上角按钮，检查当前节点出口 IP 是否容易被 Claude 风控</span>
+      <span id="claudeIp">检测当前节点出口、Claude 可达性与已配置凭据的账号状态</span>
     </div>
   </div>
-  <div class="claude-grid">
-    <div><span>出口 IP</span><b id="cIp">--</b></div>
+
+  <div class="claude-section-h">网络与出口 <span>Claude 可见 IP / 通用出口 / 服务状态</span></div>
+  <div class="claude-grid claude-net-grid">
+    <div><span>通用出口 IP</span><b id="cIp">--</b></div>
+    <div><span>Claude 可见 IP</span><b id="cClaudeIp">--</b></div>
+    <div><span>IP 一致性</span><b id="cIpMatch">--</b></div>
     <div><span>地区 / ASN</span><b id="cGeo">--</b></div>
-    <div><span>机房标记</span><b id="cHosting">--</b></div>
-    <div><span>代理标记</span><b id="cProxy">--</b></div>
-    <div><span>Claude 访问</span><b id="cHttp">--</b></div>
-    <div><span>挑战页</span><b id="cChallenge">--</b></div>
+    <div><span>机房 / 代理</span><b id="cType">--</b></div>
+    <div><span>Claude 首页</span><b id="cHttp">--</b></div>
+    <div><span>Cloudflare 挑战</span><b id="cChallenge">--</b></div>
+    <div><span>Claude 服务状态</span><b id="cService">--</b></div>
   </div>
-  <div class="claude-advice" id="claudeAdvice">只读检测：通过当前 OpenClash 节点访问公开 IP 服务和 Claude 官网，不发送账号凭据，也不尝试绕过风控。</div>
+
+  <div class="claude-section-h">账号健康 <span>只读检查，不读取聊天内容</span></div>
+  <div class="claude-accounts">
+    <div class="claude-account" id="acctApi"><span>API Key</span><b>未配置</b><em>--</em></div>
+    <div class="claude-account" id="acctWeb"><span>网页 Cookie</span><b>未配置</b><em>--</em></div>
+    <div class="claude-account" id="acctOauth"><span>Claude Code OAuth</span><b>未配置</b><em>--</em></div>
+  </div>
+
+  <div class="claude-section-h">浏览器环境 <span>时区 / 语言 / Locale / UA / 字体</span></div>
+  <div class="claude-env" id="claudeEnv">点击检测后采集；只在本机计算，不上传浏览器指纹</div>
+
+  <details class="claude-creds">
+    <summary>凭据设置 <span id="credState">未配置</span></summary>
+    <div class="claude-cred-form">
+      <label>API Key<input id="credApi" type="password" autocomplete="off" placeholder="sk-ant-api03-…"></label>
+      <label>网页 sessionKey<input id="credWeb" type="password" autocomplete="off" placeholder="sk-ant-sid01-…"></label>
+      <label>额外 Cookie（可选）<input id="credCookies" type="password" autocomplete="off" placeholder="cf_clearance=…; __cf_bm=…"></label>
+      <label>Claude Code OAuth Token<input id="credOauth" type="password" autocomplete="off" placeholder="sk-ant-oat01-…"></label>
+      <div class="claude-cred-actions">
+        <button id="btnClaudeSave" class="mini primary">保存凭据</button>
+        <button id="btnClaudeClear" class="mini">清除全部</button>
+        <span>仅保存在路由器本地（0600），不回显原文；请勿把 8080 暴露到公网。</span>
+      </div>
+    </div>
+  </details>
+
+  <details class="claude-history">
+    <summary>检测历史 <span id="historyCount">0 条</span></summary>
+    <div class="tw"><table><thead><tr><th>时间</th><th>出口 IP</th><th>评分</th><th>账号状态</th></tr></thead><tbody id="claudeHistoryBody"><tr><td colspan="4">暂无记录</td></tr></tbody></table></div>
+  </details>
+
+  <div class="claude-advice" id="claudeAdvice">只读检测：不发送模型请求、不创建会话、不读取聊天内容，也不尝试绕过 Cloudflare。结果仅反映当前可观测信号，不代表 Anthropic 官方结论。</div>
+  <p class="hint claude-sources">参考：CheckCC（环境信号）· GutastAI（IP 风险评分）· ccmiss（Claude trace 出口）· Claude Usage Tracker（组织/用量接口）· auth2api（账号状态分类）</p>
 </section>
 
 <section class="panel">
   <div class="ph">
-    <b>节点排行（初赛排名 · Gemini 准入闸门）</b>
+    <b>节点排行（初赛排名 · Gemini 闸门 · 质量分）</b>
     <button id="btnTest">仅测速</button>
     <button id="btnRun" class="primary">测速并切换</button>
   </div>
   <div class="tw" id="topBox">
   <table id="topTable">
-    <thead><tr><th data-sort="num" style="width:50px">#</th><th data-sort="str">节点</th><th data-sort="num" style="width:130px">延迟</th></tr></thead>
+    <thead><tr><th data-sort="num" style="width:50px">#</th><th data-sort="str">节点</th><th data-sort="num" style="width:130px">延迟</th><th data-sort="num" style="width:120px">质量分</th></tr></thead>
     <tbody><%=top_table%></tbody>
   </table>
   </div>
@@ -2023,14 +2075,19 @@
   </div>
   <div class="tw scroll" id="nodesBox">
   <table id="nodesTable">
-    <thead><tr><th data-sort="str">节点</th><th data-sort="str" style="width:96px">类型</th><th data-sort="num" style="width:124px">延迟</th><th data-sort="str" style="width:96px">状态</th></tr></thead>
+    <thead><tr><th data-sort="str">节点</th><th data-sort="str" style="width:96px">类型</th><th data-sort="num" style="width:124px">延迟</th><th data-sort="num" style="width:120px">质量分</th><th data-sort="str" style="width:96px">状态</th></tr></thead>
     <tbody><%=nodes_rows%></tbody>
   </table>
+  </div>
+  <div class="node-pager" id="nodePager">
+    <button id="nodePrev" type="button">上一页</button>
+    <span id="nodePageInfo">1 / 1</span>
+    <button id="nodeNext" type="button">下一页</button>
   </div>
 </section>
 
 <section class="panel">
-  <div class="ph"><b>分类测速（视频/流媒体/AI）</b><span class="muted">Top 5 节点 × 各网站延迟</span></div>
+  <div class="ph"><b>分类测速（视频/流媒体/AI）</b><span class="muted">Top <%=f_site_nodes%> 节点 × 各网站延迟</span></div>
   <div class="tw" id="sitesBox"><%=sites_table%></div>
 </section>
 
@@ -2058,7 +2115,7 @@
 </section>
 
 <details class="cfg" id="cfgBox">
-  <summary>设置<span class="muted" style="margin-left:auto;font-weight:400">22 项 · 故障转移已<%=fo_checked:find("checked") and "启用" or "停用"%> · 备用节点<%=bk_checked:find("checked") and "已启用" or "已停用"%> · Gemini 自动切换<%=gemini_checked:find("checked") and "已启用" or "已停用"%></span></summary>
+  <summary>设置<span class="muted" id="cfgSummary" style="margin-left:auto;font-weight:400">正在统计配置项…</span></summary>
   <div class="form">
     <div class="subhead">基础配置</div>
     <label>间隔（分钟）<input id="f_interval" type="number" min="5" max="1440" value="<%=f_interval%>"></label>
@@ -2084,6 +2141,8 @@
       <span class="hint">当前节点超过此值即触发切换</span></label>
     <label>冷却时间（秒）<input id="f_fo_cooldown" type="number" min="0" value="<%=f_fo_cooldown%>">
       <span class="hint">两次转移之间的最小间隔</span></label>
+    <label>静默期（秒）<input id="f_fo_quiet" type="number" min="0" value="<%=f_fo_quiet%>">
+      <span class="hint">测速结束后的这段时间内不触发故障转移，避免尾部拥塞误判</span></label>
 
     <div class="subhead">备用节点</div>
     <label class="chk"><input type="checkbox" id="f_backup_enable"<%=bk_checked%>> 启用备用节点预选</label>
@@ -2104,10 +2163,37 @@
       <span class="hint">连续确认失败后才切换，避免 Gemini 抖动误判</span></label>
     <label>切换冷却（秒）<input id="f_gemini_switch_cooldown" type="number" min="0" value="<%=f_gemini_switch_cooldown%>">
       <span class="hint">两次 Gemini 自动切换之间的最小间隔</span></label>
+
+    <div class="subhead">智能测速 v3.5（缩短时间）</div>
+    <label>决赛候选数<input id="f_finalists" type="number" min="1" max="30" value="<%=f_finalists%>">
+      <span class="hint">组测速失败时，只对前 N 个节点逐个探测 Gemini</span></label>
+    <label>分类测速节点数<input id="f_site_nodes" type="number" min="1" max="10" value="<%=f_site_nodes%>">
+      <span class="hint">视频/流媒体/AI 分类只测前 N 个节点</span></label>
+    <label>逐节点并发数<input id="f_parallel" type="number" min="2" max="12" value="<%=f_parallel%>">
+      <span class="hint">组测速不可用时的回退并发；路由器性能弱可调低</span></label>
+    <label>最小提升比例（%）<input id="f_min_gain_pct" type="number" min="0" max="50" value="<%=f_min_gain_pct%>">
+      <span class="hint">最快节点需比当前节点快该比例，避免小幅抖动触发切换</span></label>
+    <label>连续达标轮数<input id="f_hysteresis" type="number" min="1" max="5" value="<%=f_hysteresis%>">
+      <span class="hint">同一候选连续达标才切换，当前节点失效时立即切换</span></label>
+    <label>主切换冷却（秒）<input id="f_switch_cooldown" type="number" min="0" value="<%=f_switch_cooldown%>">
+      <span class="hint">两次自动测速切换之间的最小间隔</span></label>
+
+    <div class="subhead">粘性切换（减少换 IP）</div>
+    <label class="chk"><input type="checkbox" id="f_sticky_enable"<%=sticky_checked%>> 启用粘性切换</label>
+    <label>最短保持时间（秒）<input id="f_sticky_min_interval" type="number" min="0" value="<%=f_sticky_min_interval%>">
+      <span class="hint">当前节点可用时，距离上次切换不足该时间就不换节点</span></label>
+    <label>粘性最小提升（%）<input id="f_sticky_gain_pct" type="number" min="0" max="90" value="<%=f_sticky_gain_pct%>">
+      <span class="hint">粘性开启时，新节点需比当前快该比例才考虑切换</span></label>
+
+    <div class="subhead">Claude 定时检测</div>
+    <label class="chk"><input type="checkbox" id="f_claude_auto"<%=claude_checked%>> 启用独立定时检测</label>
+    <label>检测间隔（分钟）<input id="f_claude_interval" type="number" min="5" max="1440" value="<%=f_claude_interval%>">
+      <span class="hint">与测速轮次解耦，使用独立 cron 执行，不会拖长主测速</span></label>
   </div>
   <div class="cfgact">
     <button id="btnSave" class="primary">保存设置</button>
-    <span class="muted" id="saveHint">留空提交将回落为默认值</span>
+    <button id="btnPreset" type="button">一键推荐配置</button>
+    <span class="muted" id="saveHint">留空提交将回落为默认值；推荐配置只改调优项，保留策略组与测速地址</span>
   </div>
 </details>
 
@@ -2126,6 +2212,33 @@
   </div>
   <pre id="logbox" style="margin-top:10px"></pre>
 </section>
+
+<div class="node-drawer-mask" id="nodeDrawerMask"></div>
+<aside class="node-drawer" id="nodeDrawer" aria-hidden="true">
+  <div class="nd-head">
+    <div><span class="nd-kicker">节点详情</span><h3 id="ndName">--</h3></div>
+    <button class="nd-close" id="ndClose" title="关闭">×</button>
+  </div>
+  <div class="nd-score">
+    <div class="nd-score-ring"><b id="ndScore">--</b><span>质量分</span></div>
+    <div class="nd-score-note"><b id="ndVerdict">--</b><span id="ndAdvice">综合延迟、可用性与服务兼容性</span></div>
+  </div>
+  <dl class="nd-facts">
+    <div><dt>类型</dt><dd id="ndType">--</dd></div>
+    <div><dt>初赛延迟</dt><dd id="ndDelay">--</dd></div>
+    <div><dt>Gemini 闸门</dt><dd id="ndGemini">--</dd></div>
+    <div><dt>节点状态</dt><dd id="ndStatus">--</dd></div>
+  </dl>
+  <div class="nd-section-h">分类测速</div>
+  <div class="nd-sites" id="ndSites">暂无分类数据</div>
+  <div class="nd-actions">
+    <button id="ndTest" class="primary">测速此节点</button>
+    <button id="ndFav">☆ 收藏</button>
+    <button id="ndBlock">⊘ 屏蔽</button>
+    <button id="ndCopy">复制节点名</button>
+  </div>
+  <p class="hint">收藏节点在相近延迟下优先；屏蔽节点不参与自动测速切换。质量分 = 延迟分 + Gemini 闸门 + 分类可用性，越高越好。</p>
+</aside>
 
 <div id="jserr" style="display:none;background:var(--status-bad-bg);border:1px solid var(--status-bad-border);color:var(--status-bad);padding:10px 14px;border-radius:var(--radius-sm);margin-bottom:14px;font-size:13px;white-space:pre-wrap"></div>
 
@@ -2238,6 +2351,7 @@ function bindSortable(tbl){
         th.setAttribute('data-dir', dir);
         // 重排后名次徽标就与行序不符了，去掉比看着错更好
         numBadges(tb);
+        applySearch();
       });
     })(tbl, ths[i], i);
   }
@@ -2249,26 +2363,36 @@ function numBadges(tb){
   for(var i=0;i<tds.length;i++) tds[i].removeAttribute('data-rk');
 }
 
-/* ---------- 搜索 ---------- */
+/* ---------- 搜索 + 分页 ---------- */
+var nodePage=1, NODE_PAGE_SIZE=20;
 function applySearch(){
   var si = $id('nodeSearch'); if(!si) return;
   var q = si.value.toLowerCase().trim();
   var nt = $id('nodesTable'); if(!nt || !nt.tBodies[0]) return;
-  var tb = nt.tBodies[0];
-  var vis = 0;
+  var tb = nt.tBodies[0], matched=[];
   for(var i=0;i<tb.rows.length;i++){
-    var tr = tb.rows[i];
-    var cn = tr.cells[0];
-    var hay = ((cn && cn.getAttribute('data-raw')) || tr.textContent || '').toLowerCase();
-    var hit = (!q || hay.indexOf(q) >= 0);
-    tr.style.display = hit ? '' : 'none';
-    if(hit) vis++;
+    var tr=tb.rows[i], cn=tr.cells[0];
+    var hay=((cn && cn.getAttribute('data-raw')) || tr.textContent || '').toLowerCase();
+    tr._searchHit=(!q || hay.indexOf(q)>=0);
+    if(tr._searchHit) matched.push(tr);
   }
-  $id('searchCount').textContent = q ? ('匹配 ' + vis + ' 个') : '';
+  var pages=Math.max(1,Math.ceil(matched.length/NODE_PAGE_SIZE));
+  if(nodePage>pages) nodePage=pages; if(nodePage<1) nodePage=1;
+  var start=(nodePage-1)*NODE_PAGE_SIZE, end=start+NODE_PAGE_SIZE, pos=0;
+  for(var j=0;j<tb.rows.length;j++){
+    var row=tb.rows[j], show=row._searchHit && pos>=start && pos<end;
+    row.style.display=show?'':'none'; if(row._searchHit) pos++;
+  }
+  $id('searchCount').textContent=q?('匹配 '+matched.length+' 个'):'';
+  $id('nodePageInfo').textContent=nodePage+' / '+pages+' · 每页 '+NODE_PAGE_SIZE;
+  $id('nodePrev').disabled=nodePage<=1;
+  $id('nodeNext').disabled=nodePage>=pages;
 }
 function bindSearch(){
-  var si = $id('nodeSearch'); if(!si) return;
-  si.addEventListener('input', applySearch);
+  var si=$id('nodeSearch'); if(!si) return;
+  si.addEventListener('input',function(){nodePage=1;applySearch();});
+  $id('nodePrev').addEventListener('click',function(){nodePage--;applySearch();});
+  $id('nodeNext').addEventListener('click',function(){nodePage++;applySearch();});
 }
 
 /* ---------- 历史记录 ---------- */
@@ -2325,24 +2449,112 @@ function delayClass(ms){
   return n < 500 ? 'hl-ok' : (n < 1000 ? 'hl-warn' : 'hl-bad');
 }
 
-document.addEventListener('click', function(e){
-  var el=e.target; while(el && el!==document && !(el.className && String(el.className).indexOf('node-row')>=0)) el=el.parentNode;
-  if(!el || el===document) return;
-  var name=el.getAttribute('data-name'); if(!name) return;
+/* ---------- 节点详情抽屉 ---------- */
+var drawerNode = '', drawerMark = '';
+function updateMarkUI(mark){
+  var f=$id('ndFav'), b=$id('ndBlock');
+  if(f){ f.textContent = mark==='fav' ? '★ 已收藏' : '☆ 收藏'; f.classList.toggle('on', mark==='fav'); }
+  if(b){ b.textContent = mark==='block' ? '⊘ 已屏蔽' : '⊘ 屏蔽'; b.classList.toggle('on', mark==='block'); }
+}
+function setNodeMark(mark){
+  if(!drawerNode) return;
+  api(BASE+'/mark','name='+encodeURIComponent(drawerNode)+'&mark='+mark,function(t){
+    var d; try{ d=JSON.parse(t); }catch(e){ d=null; }
+    if(!d || !d.ok){ showBanner('err','标记失败',String(t||'').slice(0,120)); return; }
+    drawerMark = d.mark || 'none';
+    updateMarkUI(drawerMark);
+    var rows=document.querySelectorAll('.node-row');
+    for(var i=0;i<rows.length;i++){
+      if(rows[i].getAttribute('data-name')!==drawerNode) continue;
+      rows[i].setAttribute('data-mark', drawerMark==='none'?'':drawerMark);
+      rows[i].classList.toggle('marked-fav', drawerMark==='fav');
+      rows[i].classList.toggle('marked-block', drawerMark==='block');
+    }
+    showBanner('ok', drawerMark==='fav'?'已收藏节点':(drawerMark==='block'?'已屏蔽节点':'已取消标记'), drawerNode);
+  }, function(){ showBanner('err','标记失败：请求未送达'); });
+}
+function openNodeDrawer(row, name){
+  drawerNode = name || '';
+  drawerMark = row.getAttribute('data-mark') || '';
+  // 排行榜行只有名次/延迟/质量分，类型、状态与 Gemini 数据在节点表里。
+  // 从排行榜点开时按节点名补全，避免抽屉出现「类型 — / 状态 —」。
+  var src=row, need=false, fields=['data-q','data-type','data-delay','data-gemini','data-status'];
+  for(var fi=0;fi<fields.length;fi++){ if(src.getAttribute(fields[fi])===null){ need=true; break; } }
+  if(need && name){
+    var nrows=document.querySelectorAll('#nodesTable tbody tr.node-row');
+    for(var ni=0;ni<nrows.length;ni++){
+      if(nrows[ni].getAttribute('data-name')===name){ src=nrows[ni]; break; }
+    }
+  }
+  drawerMark = src.getAttribute('data-mark') || drawerMark;
+  updateMarkUI(drawerMark);
+  $id('ndName').textContent = name || '--';
+  var qAttr = src.getAttribute('data-q');
+  var q = parseInt(qAttr || '',10);
+  if(qAttr===null || isNaN(q)){
+    $id('ndScore').textContent = '--';
+    $id('ndVerdict').textContent = '未记录';
+    $id('ndAdvice').textContent = '该表格没有质量分数据';
+    q = -1;
+  } else {
+    $id('ndScore').textContent = String(q);
+    $id('ndVerdict').textContent = q>=80 ? '优秀' : (q>=60 ? '良好' : (q>=40 ? '一般' : '较弱'));
+    $id('ndAdvice').textContent = q>=80 ? '延迟与可用性均表现良好' : (q>=40 ? '存在部分扣分信号，可继续观察' : '延迟或服务可用性偏弱，谨慎选择');
+  }
+  $id('ndType').textContent = src.getAttribute('data-type') || '—';
+  var rawDelay=parseInt(src.getAttribute('data-delay')||'',10);
+  $id('ndDelay').textContent = isNaN(rawDelay) ? '—' : ((!rawDelay || rawDelay>=999999) ? '超时' : (rawDelay + ' ms'));
+  var gm = src.getAttribute('data-gemini');
+  $id('ndGemini').textContent = gm ? (gm + ' ms') : '未通过 / 未检测';
+  var st = src.getAttribute('data-status');
+  $id('ndStatus').textContent = st==='ok' ? '可用' : (st==='dead' ? '失效' : (st==='fake' ? '假节点' : '—'));
+  var siteBox=$id('ndSites'); siteBox.innerHTML='';
+  var srow=null, rows=document.querySelectorAll('#sitesBox tr.node-row');
+  for(var i=0;i<rows.length;i++){ if(rows[i].getAttribute('data-name')===name){srow=rows[i];break;} }
+  if(srow){
+    var heads=document.querySelectorAll('#sitesBox thead tr.domrow th');
+    for(var j=1;j<srow.cells.length-1;j++){
+      var chip=document.createElement('span'); chip.className='nd-chip';
+      var label=(heads[j-1]&&heads[j-1].textContent.trim())||('站点'+j);
+      chip.textContent=label+' '+srow.cells[j].textContent.trim();
+      siteBox.appendChild(chip);
+    }
+  } else { siteBox.textContent='暂无分类测速数据'; }
+  $id('nodeDrawer').classList.add('open'); $id('nodeDrawer').setAttribute('aria-hidden','false');
+  $id('nodeDrawerMask').classList.add('open');
+}
+function closeNodeDrawer(){
+  $id('nodeDrawer').classList.remove('open'); $id('nodeDrawer').setAttribute('aria-hidden','true');
+  $id('nodeDrawerMask').classList.remove('open');
+}
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closeNodeDrawer();});
+function testSingleNode(name){
   if(wasRunning || runStarting){ showBanner('warn','全量测速进行中','单节点测速需等待其结束后再进行'); return; }
   if(!confirm('开始测速节点 "'+name+'"？\n将依次测试 AI / 国外 / 国内各大网站速度')) return;
+  closeNodeDrawer();
   hideBanner();
   showBanner('info','正在测速节点 '+name+' …','约 10-20 秒，完成后自动跳转结果页');
   api(BASE+'/testnode','name='+encodeURIComponent(name),function(t){
     var d; try{ d=JSON.parse(t); }catch(err){ d=null; }
-    if(!d || !d.results){
-      showBanner('err','节点测速失败', String(t||'').slice(0,120));
-      return;
-    }
+    if(!d || !d.results){ showBanner('err','节点测速失败', String(t||'').slice(0,120)); return; }
     window.location.href = BASE + '/nodetest';
-  }, function(){
-    showBanner('err','节点测速失败：请求未送达');
-  });
+  }, function(){ showBanner('err','节点测速失败：请求未送达'); });
+}
+$id('ndClose').onclick=closeNodeDrawer;
+$id('nodeDrawerMask').onclick=closeNodeDrawer;
+$id('ndTest').onclick=function(){ if(drawerNode) testSingleNode(drawerNode); };
+$id('ndFav').onclick=function(){ setNodeMark(drawerMark==='fav'?'none':'fav'); };
+$id('ndBlock').onclick=function(){ setNodeMark(drawerMark==='block'?'none':'block'); };
+$id('ndCopy').onclick=function(){
+  if(!drawerNode)return;
+  try{ navigator.clipboard.writeText(drawerNode); showBanner('ok','已复制节点名',drawerNode); }
+  catch(e){ showBanner('warn','复制失败','请手动选择节点名'); }
+};
+document.addEventListener('click', function(e){
+  var el=e.target; while(el && el!==document && !(el.className && String(el.className).indexOf('node-row')>=0)) el=el.parentNode;
+  if(!el || el===document) return;
+  var name=el.getAttribute('data-name'); if(!name) return;
+  openNodeDrawer(el, name);
 });
 
 /* ---------- 结果横幅 ---------- */
@@ -2693,12 +2905,15 @@ function syncHeaderFromForm(){
       ? ('每 ' + ($id('f_backup_interval').value || '90') + ' 分钟预选')
       : '已停用';
   }
-  var sum=$id('cfgBox') && $id('cfgBox').querySelector('summary .muted');
+  var sum=$id('cfgSummary');
   var gb=$id('f_gemini_backup_enable');
+  var ctl=$id('cfgBox') ? $id('cfgBox').querySelectorAll('input,select,textarea').length : 0;
   if(sum && fo && bk){
-    sum.textContent = '22 项 · 故障转移已' + (fo.checked ? '启用' : '停用')
+    sum.textContent = ctl + ' 项 · 故障转移已' + (fo.checked ? '启用' : '停用')
       + ' · 备用节点' + (bk.checked ? '已启用' : '已停用')
-      + ' · Gemini 自动切换' + (gb && gb.checked ? '已启用' : '已停用');
+      + ' · Gemini 自动切换' + (gb && gb.checked ? '已启用' : '已停用')
+      + ' · 粘性切换' + ($id('f_sticky_enable').checked ? '已启用' : '已停用')
+      + ' · Claude 定时' + ($id('f_claude_auto').checked ? '已启用' : '已停用');
   }
 }
 $id('btnSave').onclick=function(){
@@ -2708,6 +2923,7 @@ $id('btnSave').onclick=function(){
     +'&test_url='+v('f_test_url')+'&gemini_url='+v('f_gemini_url')+'&exclude='+v('f_exclude')
     +'&timeout='+v('f_timeout')+'&sites='+v('f_sites')+'&testsites='+v('f_testsites')
     +'&failover_threshold='+v('f_fo_threshold')+'&failover_cooldown='+v('f_fo_cooldown')
+    +'&failover_quiet='+v('f_fo_quiet')
     +'&failover_enable='+($id('f_failover_enable').checked?'1':'0')
     +'&backup_interval='+v('f_backup_interval')+'&backup_probe='+v('f_backup_probe')
     +'&backup_keep='+v('f_backup_keep')
@@ -2716,7 +2932,14 @@ $id('btnSave').onclick=function(){
     +'&gemini_check_interval='+v('f_gemini_check_interval')
     +'&gemini_fail_count='+v('f_gemini_fail_count')
     +'&gemini_switch_cooldown='+v('f_gemini_switch_cooldown')
-    +'&gemini_backup_enable='+($id('f_gemini_backup_enable').checked?'1':'0');
+    +'&gemini_backup_enable='+($id('f_gemini_backup_enable').checked?'1':'0')
+    +'&finalists='+v('f_finalists')+'&site_nodes='+v('f_site_nodes')+'&parallel='+v('f_parallel')
+    +'&min_gain_pct='+v('f_min_gain_pct')+'&hysteresis='+v('f_hysteresis')
+    +'&switch_cooldown='+v('f_switch_cooldown')
+    +'&sticky_min_interval='+v('f_sticky_min_interval')+'&sticky_gain_pct='+v('f_sticky_gain_pct')
+    +'&sticky_enable='+($id('f_sticky_enable').checked?'1':'0')
+    +'&claude_interval='+v('f_claude_interval')
+    +'&claude_auto='+($id('f_claude_auto').checked?'1':'0');
   api(BASE+'/save', b, function(t){
     btn.disabled=false;
     var d=null; try{ d=JSON.parse(t); }catch(e){}
@@ -2730,11 +2953,25 @@ $id('btnSave').onclick=function(){
     showBanner('ok','设置已保存',
       '故障转移已' + ($id('f_failover_enable').checked ? '启用' : '停用')
       + ' · 自动测速' + ($id('autoToggle').checked ? '开启' : '关闭'));
-    setTimeout(function(){ $id('saveHint').textContent='留空提交将回落为默认值'; }, 2500);
+    setTimeout(function(){ $id('saveHint').textContent='留空提交将回落为默认值；推荐配置只改调优项，保留策略组与测速地址'; }, 2500);
   }, function(){
     btn.disabled=false;
     $id('saveHint').textContent='保存失败';
     showBanner('err','保存失败：请求未送达');
+  });
+};
+$id('btnPreset').onclick=function(){
+  if(!confirm('应用推荐配置？\n\n将覆盖测速/切换/防抖/粘性/Claude 等调优项，\n保留你当前的策略组、测速 URL 和排除关键词。')) return;
+  var btn=this; btn.disabled=true; $id('saveHint').textContent='应用中…';
+  api(BASE+'/preset','x=1',function(t){
+    btn.disabled=false;
+    var d=null; try{ d=JSON.parse(t); }catch(e){}
+    if(!d || d.ok!==true){ $id('saveHint').textContent='应用失败'; showBanner('err','推荐配置应用失败',String(t||'').slice(0,120)); return; }
+    showBanner('ok','已应用推荐配置','页面即将刷新，可查看新的防抖与粘性参数');
+    setTimeout(function(){ location.reload(); }, 700);
+  }, function(){
+    btn.disabled=false; $id('saveHint').textContent='应用失败';
+    showBanner('err','推荐配置请求未送达');
   });
 };
 
@@ -2808,53 +3045,176 @@ $id('btnGeminiCheck').onclick=function(){
   });
 };
 
-/* ---- Claude 出口风控检测 ---- */
+/* ---- Claude 完整健康检测 ---- */
 function claudeSet(id, val){ var e=$id(id); if(e) e.textContent=val; }
+var CLAUDE_ENV=null, CLAUDE_LAST=null;
+
+function claudeTzRegion(tz){
+  if(/^Asia\/(Shanghai|Chongqing|Harbin|Urumqi|Kashgar)$/.test(tz)) return 'CN';
+  if(/^Asia\/(Hong_Kong|Macau|Macao)$/.test(tz)) return 'HK';
+  if(/^Asia\/(Taipei|Singapore|Tokyo|Seoul|Kuala_Lumpur|Bangkok|Jakarta|Manila|Kolkata|Calcutta|Dubai)$/.test(tz)) return tz.split('/')[1].toUpperCase();
+  if(/^Europe\/(London|Paris|Berlin|Amsterdam|Madrid|Rome|Moscow|Istanbul)$/.test(tz)) return tz.split('/')[1].toUpperCase();
+  if(/^America\/(New_York|Los_Angeles|Chicago|Denver|Toronto|Vancouver|Sao_Paulo)$/.test(tz)) return tz.split('/')[1].toUpperCase();
+  if(/^Australia\/(Sydney|Melbourne|Perth|Brisbane)$/.test(tz)) return 'AU';
+  return '';
+}
+function claudeHasFont(font){
+  try{
+    var c=document.createElement('canvas'), x=c.getContext('2d'); if(!x) return false;
+    var text='中文字体检测ABCabc012';
+    return ['monospace','sans-serif','serif'].some(function(base){
+      x.font='72px '+base; var w=x.measureText(text).width;
+      x.font='72px "'+font+'", '+base; return Math.abs(x.measureText(text).width-w)>0.5;
+    });
+  }catch(e){ return false; }
+}
+function collectClaudeEnv(){
+  var ua=navigator.userAgent||'', platform=(navigator.userAgentData&&navigator.userAgentData.platform)||navigator.platform||'';
+  var brands=(navigator.userAgentData&&navigator.userAgentData.brands||[]).map(function(x){return x.brand;}).join(' / ');
+  var langs=navigator.languages&&navigator.languages.length?Array.prototype.slice.call(navigator.languages):[navigator.language].filter(Boolean);
+  var tz=''; try{ tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''; }catch(e){}
+  var locale=''; try{ locale=Intl.DateTimeFormat().resolvedOptions().locale||''; }catch(e){}
+  var browser=/Edg\//.test(ua)?'Edge':/OPR\//.test(ua)?'Opera':/Firefox\//.test(ua)?'Firefox':/Chrome\//.test(ua)&&!/Chromium/.test(ua)?'Chrome':/Safari\//.test(ua)&&!/Chrome\//.test(ua)?'Safari':'其他';
+  var os=/Windows/.test(ua)?'Windows':/Android/.test(ua)?'Android':/iPhone|iPad|iOS/.test(ua)?'iOS':/Mac OS|Macintosh/.test(ua)?'macOS':/Linux/.test(ua)?'Linux':platform;
+  var webview=/; wv\)|Version\/[\d.]+.*Chrome\/[\d.]+.*Mobile/.test(ua);
+  var headless=/HeadlessChrome|PhantomJS|Selenium|Playwright|Puppeteer/.test(ua)||navigator.webdriver===true;
+  var domestic=/MicroMessenger|QQBrowser|Quark|UCBrowser|BaiduBox|HuaweiBrowser|HeyTapBrowser|OPPOBrowser|VivoBrowser|360SE|SogouMobile/.test(ua);
+  var fonts=['Microsoft YaHei','PingFang SC','Noto Sans CJK SC','Source Han Sans SC','SimSun','MiSans','HarmonyOS Sans','Alibaba PuHuiTi'].filter(claudeHasFont);
+  var expected=claudeTzRegion(tz), actual=CLAUDE_LAST&&CLAUDE_LAST.network?CLAUDE_LAST.network.country_code:'';
+  var mismatch=!!(expected&&actual&&expected!==actual);
+  var score=100;
+  if(mismatch) score-=15;
+  if(webview) score-=10;
+  if(headless) score-=20;
+  CLAUDE_ENV={timezone:tz,offset:-new Date().getTimezoneOffset()/60,languages:langs.join(', '),locale:locale,browser:browser,os:os,platform:platform,brands:brands,webview:webview,headless:headless,domestic:domestic,fonts:fonts.join(', '),expected:expected,actual:actual,mismatch:mismatch,score:score};
+  renderClaudeEnv();
+}
+function renderClaudeEnv(){
+  var e=CLAUDE_ENV; if(!e) return;
+  var items=[
+    ['系统时区',e.timezone+' (UTC'+(e.offset>=0?'+':'')+e.offset+')',e.mismatch?'bad':'ok'],
+    ['语言 / Locale',e.languages+' · '+e.locale,'ok'],
+    ['浏览器 / 系统',e.browser+' / '+e.os,'ok'],
+    ['运行容器',e.webview?'WebView':(e.headless?'自动化/无头':'普通浏览器'),e.headless?'bad':(e.webview?'warn':'ok')],
+    ['字体环境',e.fonts||'未检测到指定中文字体','ok'],
+    ['地区一致性',e.actual?(e.expected+' / IP '+e.actual+(e.mismatch?' · 不一致':' · 一致')):'等待 IP 检测',e.mismatch?'bad':'ok']
+  ];
+  var box=$id('claudeEnv'); if(!box) return; box.innerHTML='';
+  items.forEach(function(it){
+    var d=document.createElement('div'); d.className='claude-env-item '+it[2];
+    var s=document.createElement('span'); s.textContent=it[0];
+    var b=document.createElement('b'); b.textContent=it[1];
+    d.appendChild(s); d.appendChild(b); box.appendChild(d);
+  });
+}
+function claudeAccountView(id,a,kind){
+  var box=$id(id); if(!box) return;
+  a=a||{}; var st=a.status||'not_configured', label='未配置', cls='muted', detail=a.msg||'';
+  var map={valid:['正常','ok'],invalid:['凭据失效','bad'],expired:['凭据过期','bad'],restricted:['账号/组织受限','bad'],forbidden:['访问被拒绝','bad'],cf_challenge:['Cloudflare 挑战','warn'],rate_limited:['触发限流','warn'],network_error:['网络不可达','warn'],server_error:['服务异常','warn'],usage_unavailable:['用量不可读','warn'],no_organization:['无可用组织','warn'],unknown:['无法确认','warn']};
+  if(map[st]){ label=map[st][0]; cls=map[st][1]; }
+  if(st==='valid'){
+    if(kind==='api') detail='可用模型 '+(a.models||0)+' 个'+(a.fingerprint?' · 末四位 '+a.fingerprint:'');
+    if(kind==='web') detail='组织 '+(a.org_count||0)+' 个 · 5h '+(a.usage_5h||'-')+'% · 7d '+(a.usage_7d||'-')+'%';
+    if(kind==='oauth') detail='5h '+(a.usage_5h||'-')+'% · 7d '+(a.usage_7d||'-')+'%'+(a.fingerprint?' · 末四位 '+a.fingerprint:'');
+  }
+  box.className='claude-account '+cls;
+  var b=box.querySelector('b'), em=box.querySelector('em'); if(b)b.textContent=label; if(em)em.textContent=detail||'--';
+}
 function renderClaude(d){
   if(!d || d.checked!==1){
     claudeSet('claudeScore','--'); claudeSet('claudeVerdict','尚未检测');
-    claudeSet('claudeIp','点击右上角按钮，检查当前节点出口 IP 是否容易被 Claude 风控');
-    claudeSet('cIp','--'); claudeSet('cGeo','--'); claudeSet('cHosting','--');
-    claudeSet('cProxy','--'); claudeSet('cHttp','--'); claudeSet('cChallenge','--');
-    claudeSet('claudeAdvice','只读检测：通过当前 OpenClash 节点访问公开 IP 服务和 Claude 官网，不发送账号凭据，也不尝试绕过风控。');
-    claudeSet('claudeTs','未检测'); return;
+    claudeSet('claudeIp','检测当前节点出口、Claude 可达性与已配置凭据的账号状态');
+    ['cIp','cClaudeIp','cIpMatch','cGeo','cType','cHttp','cChallenge','cService'].forEach(function(x){claudeSet(x,'--');});
+    claudeSet('claudeTs','未检测');
+    claudeAccountView('acctApi',{},'api'); claudeAccountView('acctWeb',{},'web'); claudeAccountView('acctOauth',{},'oauth');
+    return;
   }
-  var v = d.verdict || 'unknown';
-  var label = v==='low' ? '低风险' : (v==='medium' ? '中风险' : (v==='high' ? '高风险' : '无法判定'));
-  var panel = $id('claudePanel');
-  if(panel){ panel.classList.remove('risk-low','risk-medium','risk-high'); panel.classList.add('risk-'+v); }
-  claudeSet('claudeScore', (d.score<0 ? '--' : String(d.score)));
-  claudeSet('claudeVerdict', label);
-  claudeSet('claudeIp', (d.ip||'-') + ((d.country||'') ? ' · '+d.country : ''));
-  claudeSet('cIp', d.ip||'--');
-  claudeSet('cGeo', ((d.country_code||'')+' '+(d.isp||d.org||'')).trim() || '--');
-  claudeSet('cHosting', d.hosting ? '是' : '否');
-  claudeSet('cProxy', d.proxy ? '是' : '否');
-  claudeSet('cHttp', d.claude_http || '--');
-  claudeSet('cChallenge', d.claude_challenge ? '是（被拦截）' : '否');
-  claudeSet('claudeAdvice', d.advice || '');
-  var ts = d.ts ? new Date(Number(d.ts)*1000) : null;
-  claudeSet('claudeTs', ts ? ('检测于 '+ts.toLocaleString('zh-CN')) : '已检测');
+  CLAUDE_LAST=d;
+  var n=d.network||{generic_ip:d.ip,claude_ip:'',country:d.country,country_code:d.country_code,isp:d.isp,org:d.org,asn:d.asn,hosting:d.hosting,proxy:d.proxy,mobile:0,claude_http:d.claude_http,claude_challenge:d.claude_challenge,service_status:'unknown'};
+  var a=d.accounts||{};
+  collectClaudeEnv();
+  var envScore=CLAUDE_ENV?CLAUDE_ENV.score:100;
+  var score=(typeof d.score==='number'&&d.score>=0)?Math.min(d.score,envScore):envScore;
+  var v=d.verdict||'unknown';
+  if(d.account_state==='restricted'){score=0;v='restricted';}
+  if(d.account_state==='auth_issue'&&score>30){score=30;v='auth_issue';}
+  var label={low:'低风险',medium:'中风险',high:'高风险',restricted:'账号受限信号',auth_issue:'凭据异常',unknown:'无法判定'}[v]||'无法判定';
+  var panel=$id('claudePanel');
+  if(panel){panel.className='panel claude-panel risk-'+v;}
+  claudeSet('claudeScore',String(score)); claudeSet('claudeVerdict',label);
+  claudeSet('claudeIp',(n.generic_ip||'--')+(n.country?' · '+n.country:'')+(d.account_state?' · 账号 '+( {healthy:'正常',restricted:'受限',auth_issue:'凭据异常',blocked_or_forbidden:'被拒绝/挑战',unknown:'待确认'}[d.account_state]||d.account_state):''));
+  claudeSet('cIp',n.generic_ip||'--'); claudeSet('cClaudeIp',n.claude_ip||'--');
+  claudeSet('cIpMatch',n.ip_match?'一致':'不一致');
+  claudeSet('cGeo',((n.country_code||'')+' '+(n.isp||n.org||'')+(n.asn?' · '+n.asn:'')).trim()||'--');
+  claudeSet('cType','机房 '+(n.hosting?'是':'否')+' · 代理 '+(n.proxy?'是':'否')+' · 移动 '+(n.mobile?'是':'否'));
+  claudeSet('cHttp',n.claude_http||'--');
+  claudeSet('cChallenge',n.claude_challenge?'是（被拦截）':'否');
+  var svc=n.service_status==='none'?'正常':((n.service_desc||n.service_status||'未知'));
+  claudeSet('cService',svc);
+  claudeAccountView('acctApi',a.api,'api'); claudeAccountView('acctWeb',a.web,'web'); claudeAccountView('acctOauth',a.oauth,'oauth');
+  claudeSet('claudeAdvice',d.advice||'检测完成，请结合账号状态与浏览器环境判断。');
+  var ts=d.ts?new Date(Number(d.ts)*1000):null;
+  claudeSet('claudeTs',ts?('检测于 '+ts.toLocaleString('zh-CN')):'已检测');
+}
+function loadClaudeConfig(){
+  api(BASE+'/claudeconfig','',function(t){
+    var d=null; try{d=JSON.parse(t);}catch(e){}
+    if(!d)return;
+    var parts=[]; if(d.api)parts.push('API …'+d.api_fp); if(d.web)parts.push('Web …'+d.web_fp); if(d.oauth)parts.push('OAuth …'+d.oauth_fp);
+    claudeSet('credState',parts.length?parts.join(' · '):'未配置');
+  });
+}
+function loadClaudeHistory(){
+  api(BASE+'/claudehistory','',function(t){
+    var body=$id('claudeHistoryBody'); if(!body)return; body.innerHTML='';
+    var lines=String(t||'').trim().split(/\r?\n/).filter(Boolean).slice(-10).reverse(), count=0;
+    lines.forEach(function(line){
+      var d=null; try{d=JSON.parse(line);}catch(e){return;} if(!d)return; count++;
+      var tr=document.createElement('tr');
+      var vals=[d.ts?new Date(Number(d.ts)*1000).toLocaleString('zh-CN'):'--',d.claude_ip||d.ip||'--',String(d.score),d.account_state||d.verdict||'--'];
+      vals.forEach(function(v){var td=document.createElement('td');td.textContent=v;tr.appendChild(td);}); body.appendChild(tr);
+    });
+    if(!count){var tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=4;td.textContent='暂无记录';tr.appendChild(td);body.appendChild(tr);}
+    claudeSet('historyCount',count+' 条');
+  });
 }
 $id('btnClaudeCheck').onclick=function(){
-  var btn=this;
-  btn.disabled=true; btn.textContent='检测中…';
-  claudeSet('claudeVerdict','检测中…'); claudeSet('claudeIp','正在通过当前节点探测出口与 Claude 可达性…');
+  var btn=this; btn.disabled=true; btn.textContent='检测中…'; $id('btnClaudeQuick').disabled=true;
+  claudeSet('claudeVerdict','检测中…'); claudeSet('claudeIp','正在检测出口、Claude 可达性与账号状态…');
   api(BASE+'/claudecheck','x=1',function(t){
-    btn.disabled=false; btn.textContent='检测出口 IP';
-    var d=null; try{ d=JSON.parse(t); }catch(e){}
-    renderClaude(d);
-    if(!d || d.ok===false) showBanner('err','Claude 出口检测失败','请查看运行日志');
-    else showBanner(d.claude_ok ? 'ok' : 'warn',
-      d.claude_ok ? 'Claude 出口检测完成' : 'Claude 出口存在风控',
-      (d.ip||'') + ' · ' + (d.advice||''));
-  },function(){
-    btn.disabled=false; btn.textContent='检测出口 IP';
-    claudeSet('claudeVerdict','检测失败'); claudeSet('claudeIp','请求未送达，请重试');
-    showBanner('err','Claude 检测失败：请求未送达','');
-  });
+    btn.disabled=false; btn.textContent='完整检测'; $id('btnClaudeQuick').disabled=false;
+    var d=null; try{d=JSON.parse(t);}catch(e){}
+    renderClaude(d); loadClaudeHistory();
+    if(!d||d.ok===false) showBanner('err','Claude 完整检测失败','请查看运行日志');
+    else showBanner(d.account_state==='healthy'?'ok':'warn','Claude 检测完成',(d.network?(d.network.generic_ip||'')+' · ':'')+(d.advice||''));
+  },function(){btn.disabled=false;btn.textContent='完整检测';$id('btnClaudeQuick').disabled=false;claudeSet('claudeVerdict','检测失败');showBanner('err','Claude 检测失败：请求未送达','');});
 };
-api(BASE+'/clauderesult','',function(t){ var d=null; try{ d=JSON.parse(t); }catch(e){} renderClaude(d); });
+$id('btnClaudeQuick').onclick=function(){
+  api(BASE+'/clauderesult','',function(t){var d=null;try{d=JSON.parse(t);}catch(e){}renderClaude(d);});
+  loadClaudeHistory();
+};
+$id('btnClaudeSave').onclick=function(){
+  var btn=this; btn.disabled=true;
+  var body='api_key='+encodeURIComponent($id('credApi').value)
+    +'&session_key='+encodeURIComponent($id('credWeb').value)
+    +'&extra_cookies='+encodeURIComponent($id('credCookies').value)
+    +'&oauth_token='+encodeURIComponent($id('credOauth').value);
+  api(BASE+'/claudesave',body,function(t){
+    btn.disabled=false; var d=null;try{d=JSON.parse(t);}catch(e){}
+    if(!d||d.ok!==true){showBanner('err','凭据保存失败',d&&d.msg||'');return;}
+    $id('credApi').value='';$id('credWeb').value='';$id('credCookies').value='';$id('credOauth').value='';
+    loadClaudeConfig(); showBanner('ok','凭据已保存','仅保存在路由器本地，权限 0600');
+  },function(){btn.disabled=false;showBanner('err','凭据保存失败：请求未送达','');});
+};
+$id('btnClaudeClear').onclick=function(){
+  if(!window.confirm('确定清除路由器上保存的全部 Claude 检测凭据？'))return;
+  api(BASE+'/claudeclear','x=1',function(t){loadClaudeConfig();showBanner('ok','凭据已清除','');});
+};
+syncHeaderFromForm();
+collectClaudeEnv();
+loadClaudeConfig();
+loadClaudeHistory();
+api(BASE+'/clauderesult','',function(t){var d=null;try{d=JSON.parse(t);}catch(e){}renderClaude(d);});
 $id('autoToggle').onchange=function(){
   var en=this.checked?1:0;
   api(BASE+'/toggle','enabled='+en, function(t){
@@ -2911,6 +3271,7 @@ $id('btnLog').onclick=refreshLog;
   var st = $id('sitesBox') && $id('sitesBox').querySelector('table');
   if(st){ st.id='sitesTable'; bindSortable(st); }
   bindSearch();
+  applySearch();
   var bc = $id('bestdCard'), bt = $id('bestd');
   if(bc && bt){ var c = delayClass(bt.textContent); if(c) bc.className = 'card ' + c; }
   var rel = relTime(TS_RAW);

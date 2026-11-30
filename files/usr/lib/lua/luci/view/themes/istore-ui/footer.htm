@@ -9,6 +9,7 @@
 	local _light = _req:find("/services/openclash/ocspeed", 1, true) or _req:find("network_guide", 1, true)
 	-- 自动测速页详细适配层（一屏容器 + 块内滚动 + 长表限高）
 	local _ocspeed = _req:find("/services/openclash/ocspeed", 1, true)
+	local _ocmain = _req:find("/services/openclash", 1, true) and not _ocspeed
 	-- 软件包页整页重构层（含 /admin/system/packages/ipkg 子页）
 	local _packages = _req:find("/admin/system/packages", 1, true)
 	-- 实时负载页：卡片化图表/指标并注入 SVG 文档样式
@@ -41,13 +42,17 @@
 	if embed then
 %>
 <% if _light then %><link rel="stylesheet" href="/luci-static/istore-ui/light-overrides.css?v=5"><% end %>
-<% if _ocspeed then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-ocspeed.css?v=6"><% end %>
+<% if _ocspeed then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-ocspeed.css?v=9"><% end %>
 <% if _short then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-shortpage.css?v=3"><% end %>
 <% if _dhcp then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-dhcp.css?v=5">
 <script>(function(){var h=document.documentElement,b=document.body;if(h)h.style.setProperty('overflow-y','auto','important');if(b)b.style.setProperty('overflow','visible','important');})();</script><% end %>
 <% if _packages then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-packages.css?v=2"><% end %>
 <% if _realtime then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-realtime.css?v=2"><% end %>
 </main>
+<% if _ocmain then %><script>
+/* OpenClash 卡片在表格布局/嵌入首次显示时可能只画出骨架，强制一次重排。 */
+(function(){function r(){var c=document.querySelector('.main-cards-container');if(!c)return;var o=document.querySelector('.oc'),s=o?o.scrollTop:0,d=c.style.display;c.style.display='none';void c.offsetHeight;if(d)c.style.display=d;else c.style.removeProperty('display');if(o)o.scrollTop=s;}function go(){r();setTimeout(r,600);setTimeout(r,1800);}if(document.readyState==='complete')go();else window.addEventListener('load',go);})();
+</script><% end %>
 <script src="/luci-static/istore-ui/ios-enhance.js?v=12" defer></script>
 <% if _ocspeed then %><script src="/luci-static/istore-ui/ios-ocspeed.js?v=4" defer></script><% end %>
 <% if _realtime then %><script src="/luci-static/istore-ui/ios-realtime.js?v=1" defer></script><% end %>
@@ -130,7 +135,7 @@
 	end
 %>
 <% if _light then %><link rel="stylesheet" href="/luci-static/istore-ui/light-overrides.css?v=5"><% end %>
-<% if _ocspeed then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-ocspeed.css?v=6"><% end %>
+<% if _ocspeed then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-ocspeed.css?v=9"><% end %>
 <% if _short then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-shortpage.css?v=3"><% end %>
 <% if _dhcp then %><link rel="stylesheet" href="/luci-static/istore-ui/ios-dhcp.css?v=5">
 <script>(function(){var h=document.documentElement,b=document.body;if(h)h.style.setProperty('overflow-y','auto','important');if(b)b.style.setProperty('overflow','visible','important');})();</script><% end %>
@@ -144,6 +149,10 @@
 <%# 全站放开一屏 + 组件细节统一层：必须最后加载，才能覆盖前面所有高度/overflow 锁 %>
 <link rel="stylesheet" href="/luci-static/istore-ui/ios-design.css?v=33">
 	</main>
+<% if _ocmain then %><script>
+/* OpenClash 卡片在表格布局/嵌入首次显示时可能只画出骨架，强制一次重排。 */
+(function(){function r(){var c=document.querySelector('.main-cards-container');if(!c)return;var o=document.querySelector('.oc'),s=o?o.scrollTop:0,d=c.style.display;c.style.display='none';void c.offsetHeight;if(d)c.style.display=d;else c.style.removeProperty('display');if(o)o.scrollTop=s;}function go(){r();setTimeout(r,600);setTimeout(r,1800);}if(document.readyState==='complete')go();else window.addEventListener('load',go);})();
+</script><% end %>
 </div><!-- /ios-main -->
 </div><!-- /ios-shell -->
 <script>

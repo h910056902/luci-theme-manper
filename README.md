@@ -16,7 +16,7 @@
 - 🌌 **两套登录页**：星空动画页（manper）／MYOS 壁纸卡片页（MYOS UI），随主题切换
 - 📶 **蜂窝网络面板**：SIM 卡管理、短信、信号详情（依赖宿主机带模组）
 - 🐳 **Docker 顶层菜单**、终端 ttyd、文件管理等常用入口
-- 🛒 **应用商店 + 自动测速**：OpenClash / ocspeed 注册进厂商应用商店；自动测速 v3.3 支持分类测速、备用节点与故障切换
+- 🛒 **应用商店 + 智能测速 + Claude 健康检测**：OpenClash / ocspeed 注册进厂商应用商店；自动测速 v3.5 支持组延迟快筛、Top N 复测、防抖动与粘性切换、节点收藏/屏蔽、一键推荐配置、质量分，以及出口/环境/账号/用量/历史检测
 - 🧩 独立于 80 端口原 LuCI 运行，**互不影响**，随时可卸载还原
 
 ## 🖥 iStoreOS 单页控制台（第三套主题）
@@ -95,10 +95,11 @@ uci commit argon
 
 | 模块 | 文件 | 说明 |
 | --- | --- | --- |
-| 自动测速 | `ocspeed.lua` / `ocspeed.htm` / `speedswitch.sh` | OpenClash 自动测速切换 v3.3：全量 + 分类测速（视频 / 流媒体 / AI）、备用节点预选、故障切换、WebUI 进度与节点列表 |
+| 自动测速 | `ocspeed.lua` / `ocspeed.htm` / `speedswitch.sh` | OpenClash 自动测速切换 v3.5：组延迟快筛、Top N 分类复测、防抖动与粘性切换、收藏/屏蔽、一键推荐、质量分、备用节点、故障切换、分页与节点详情 |
+| Claude 完整检测 | `claudecheck.sh` + `ocspeed.*` | 出口 IP / Claude trace / Cloudflare 挑战 / 服务状态 / 浏览器环境 / API Key / Cookie / OAuth / 用量 / 历史；独立 cron 定时检测 |
 | nradio-genshin 适配 | `speedswitch.sh` | provider 模式改走 `/group/<组>/delay`；端口与密钥从 UCI 动态读取，不写死 |
 | 应用商店 v2 | `appcenter/appcenter.lua` / `.htm` / `manper-store.css` | Apple App Store / Linear 风格；把 OpenClash 与自动测速注册为本地应用（`local=1`），不改 `/etc/config/appcenter` |
-| 老固件打包 | `build_ocspeed_ipk.sh` | 生成 OpenWrt 21.02 / opkg 可安装的 `ocspeed_3.3_all.ipk`（tar.gz 包装，非 ar） |
+| 老固件打包 | `build_ocspeed_ipk.sh` | 生成 OpenWrt 21.02 / opkg 可安装的 `ocspeed_3.5_all.ipk`（tar.gz 包装，非 ar） |
 
 手动部署（路由器 SSH，仓库已上传到路由器后执行）：
 
@@ -108,11 +109,13 @@ sh files/ocpatch/appcenter/_register.sh
 
 # 2) 自动测速（打包安装，或直接把文件复制到对应目录）
 sh files/ocpatch/build_ocspeed_ipk.sh
-opkg install ./ocspeed_3.3_all.ipk
+opkg install ./ocspeed_3.5_all.ipk
 ```
 
 > 测速入口：OpenClash → 自动测速（`/admin/services/openclash/ocspeed`）；未装 OpenClash 时落在 `/admin/services/ocspeed`。
 > `speedswitch.sh` 的状态文件在 `/etc/openclash-helper/`（overlay 持久化），`/tmp` 只放临时文件。
+> v3.5 在 HC-WT9500 实机把一轮测速从约 60～67 秒降到约 22 秒：Lua 批量解析节点、组延迟快筛、Top N 复测、分类站点并发与超时收紧。
+> Claude 检测凭据保存在 `/etc/openclash-helper/claude_credentials`（0600），不会进入 Git 或日志；实现边界与参考项目见 [`docs/claude-health-check.md`](docs/claude-health-check.md)。
 
 ## 📸 预览
 
