@@ -1902,34 +1902,796 @@
 .ocspeed-body #logbox{background:var(--bg-inset);border-radius:6px}
 .ocspeed-body button:focus-visible,.ocspeed-body a:focus-visible,.ocspeed-body summary:focus-visible,.ocspeed-body input:focus-visible{outline:2px solid var(--brand-primary);outline-offset:2px}
 @media (prefers-reduced-motion: reduce){.ocspeed-body *,.ocspeed-body *::before,.ocspeed-body *::after{animation-duration:.001ms !important;transition-duration:.001ms !important}}
+
+/* ==========================================================================
+   UI v2 · 信息层级 / 卡片节奏 / 设置分组 / 节点抽屉 / 网络体检
+   只做视觉与交互增强：不改 ID、不改请求、不改测速逻辑。
+   统一使用 body .ocspeed-body 前缀：8080 浅色适配层（light-overrides.css）
+   同权重时由文档顺序覆盖；80 深色层则继承原有 CSS 变量，两边都不跑色。
+   ========================================================================== */
+body .ocspeed-body{
+  --ui-gap:16px;
+  --ui-pad:18px;
+  padding-bottom:32px;
+}
+
+/* ---- 顶部：标题行 / 状态行分离，窄屏自动折行 ---- */
+body .ocspeed-body > header{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:8px 12px;
+  padding-bottom:14px;
+  margin-bottom:var(--ui-gap);
+}
+body .ocspeed-body > header .hdr-top,
+body .ocspeed-body > header .hdr-meta{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 10px;
+  min-width:0;
+}
+body .ocspeed-body > header .hdr-top{grid-column:1 / -1}
+body .ocspeed-body > header .hdr-meta{grid-column:1;grid-row:2;font-size:11px;color:var(--text-muted)}
+body .ocspeed-body > header .hdr-top .title-group{flex:1 1 260px;min-width:0}
+body .ocspeed-body > header .hdr-meta .muted{font-size:11px}
+body .ocspeed-body > header .scale{margin-left:auto}
+body .ocspeed-body > header .oc-quick{grid-column:2;grid-row:2;margin-left:0}
+body .ocspeed-body > header h1{min-width:0;overflow-wrap:anywhere}
+
+/* ---- 指标卡：桌面四宫格，平板两列，手机单列 ---- */
+body .ocspeed-body .cards{
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px;
+  margin-bottom:var(--ui-gap);
+}
+body .ocspeed-body .cards > .card{
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding:14px 16px;
+  min-height:88px;
+  border-radius:10px;
+}
+body .ocspeed-body .cards > .card .k{margin-bottom:0}
+body .ocspeed-body .cards > .card .v,
+body .ocspeed-body .cards > .card .big{margin-top:auto}
+body .ocspeed-body .cards > .card .v{
+  font-size:13.5px;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+body .ocspeed-body .cards > .card.p0 .v{font-size:15px}
+body .ocspeed-body .cards > .card.wide-card{
+  grid-column:1 / -1;
+  min-height:0;
+  padding:16px;
+}
+body .ocspeed-body .cards > .card.wide-card .k{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+  margin-bottom:12px;
+}
+
+/* ---- 面板：统一间距与标题分隔线 ---- */
+body .ocspeed-body .panel,
+body .ocspeed-body details.cfg,
+body .ocspeed-body .chart-wrap{
+  margin-bottom:var(--ui-gap);
+  border-radius:12px;
+}
+body .ocspeed-body .panel{padding:var(--ui-pad)}
+body .ocspeed-body .panel > .ph:first-child,
+body .ocspeed-body .chart-wrap > .chart-head{
+  margin-bottom:14px;
+  padding-bottom:12px;
+  border-bottom:1px solid var(--border-subtle);
+}
+body .ocspeed-body .panel > .ph:first-child b,
+body .ocspeed-body .chart-head b{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+}
+body .ocspeed-body .panel > .ph:first-child b::before{
+  content:"";
+  flex:0 0 auto;
+  width:3px;
+  height:13px;
+  border-radius:3px;
+  background:linear-gradient(180deg,var(--brand-hover),var(--brand-primary));
+}
+body .ocspeed-body .ph{gap:8px 10px}
+body .ocspeed-body .ph b{font-size:13.5px}
+body .ocspeed-body .ph .muted{font-size:11px}
+
+/* ---- 表格：紧凑但不挤字，窄屏隐藏类型列 ---- */
+body .ocspeed-body .tw tbody td{padding:9px 12px}
+body .ocspeed-body #nodesTable{min-width:520px}
+
+/* ---- 质量分 / Gemini / 分页（深色主题下的兜底，浅色层同样适用） ---- */
+body .ocspeed-body .qcell{white-space:nowrap}
+body .ocspeed-body .qbar{
+  display:inline-block;
+  width:54px;
+  height:5px;
+  margin-right:7px;
+  vertical-align:middle;
+  border-radius:999px;
+  overflow:hidden;
+  background:var(--bg-muted);
+}
+body .ocspeed-body .qbar i{
+  display:block;
+  height:100%;
+  border-radius:inherit;
+  background:linear-gradient(90deg,var(--brand-active),var(--brand-hover));
+}
+body .ocspeed-body .qcell em{
+  display:inline-block;
+  min-width:22px;
+  font-style:normal;
+  font-weight:650;
+  text-align:right;
+}
+body .ocspeed-body .qcell.q-good em{color:var(--status-ok)}
+body .ocspeed-body .qcell.q-mid em{color:var(--status-warn)}
+body .ocspeed-body .qcell.q-bad em{color:var(--status-bad)}
+body .ocspeed-body .qcell.q-good .qbar i{background:linear-gradient(90deg,var(--status-ok),#35d6a4)}
+body .ocspeed-body .qcell.q-mid .qbar i{background:linear-gradient(90deg,var(--status-warn),#ffc46b)}
+body .ocspeed-body .qcell.q-bad .qbar i{background:linear-gradient(90deg,var(--status-bad),#ff8b8d)}
+
+body .ocspeed-body .gem-badge{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:3px 9px;
+  border-radius:999px;
+  border:1px solid var(--border-light);
+  background:var(--bg-subtle);
+  color:var(--text-muted);
+  font-size:10px;
+  font-weight:600;
+  white-space:nowrap;
+}
+body .ocspeed-body .gem-badge::before{
+  content:"";
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:var(--text-sub);
+}
+body .ocspeed-body .gem-badge.ok{
+  border-color:var(--status-ok-border);
+  background:var(--status-ok-bg);
+  color:var(--status-ok);
+}
+body .ocspeed-body .gem-badge.ok::before{background:var(--status-ok);box-shadow:0 0 0 3px rgba(16,185,129,.14)}
+body .ocspeed-body .gem-badge.bad{
+  border-color:var(--status-bad-border);
+  background:var(--status-bad-bg);
+  color:var(--status-bad);
+}
+body .ocspeed-body .gem-badge.bad::before{background:var(--status-bad);box-shadow:0 0 0 3px rgba(248,113,113,.14)}
+
+body .ocspeed-body .node-pager{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  padding:12px 0 2px;
+}
+body .ocspeed-body .node-pager button{
+  padding:6px 14px;
+  border:1px solid var(--border-light);
+  border-radius:7px;
+  background:var(--bg-card);
+  color:var(--text-body);
+  font-size:11px;
+}
+body .ocspeed-body .node-pager button:hover:not(:disabled){
+  border-color:var(--brand-primary);
+  color:var(--brand-primary);
+}
+body .ocspeed-body .node-pager span{
+  font-size:10.5px;
+  color:var(--text-muted);
+  font-variant-numeric:tabular-nums;
+}
+
+/* ---- 收藏 / 屏蔽：节点表用星标，分类表仍由名次徽标占位 ---- */
+body .ocspeed-body #nodesTable tr.marked-fav td.c-node::before,
+body .ocspeed-body #topTable tr.marked-fav td.c-node::before{
+  content:"\2605";
+  margin-right:5px;
+  color:#e6a700;
+  font-size:11px;
+}
+body .ocspeed-body #nodesTable tr.marked-block td.c-node::before,
+body .ocspeed-body #topTable tr.marked-block td.c-node::before{
+  content:"\2298";
+  margin-right:5px;
+  color:var(--status-bad);
+  font-size:11px;
+}
+
+/* ==========================================================================
+   Claude 检测面板
+   ========================================================================== */
+body .ocspeed-body .claude-panel{
+  --claude-color:var(--brand-primary);
+  --claude-score:0;
+}
+body .ocspeed-body .claude-panel.risk-low{--claude-color:var(--status-ok)}
+body .ocspeed-body .claude-panel.risk-medium{--claude-color:var(--status-warn)}
+body .ocspeed-body .claude-panel.risk-high,
+body .ocspeed-body .claude-panel.risk-restricted,
+body .ocspeed-body .claude-panel.risk-auth_issue{--claude-color:var(--status-bad)}
+body .ocspeed-body .claude-panel .ph .muted{margin-left:auto}
+
+body .ocspeed-body .claude-summary{
+  display:flex;
+  align-items:center;
+  gap:16px;
+  padding:16px;
+  margin-bottom:16px;
+  border:1px solid var(--border-light);
+  border-radius:12px;
+  background:linear-gradient(135deg,var(--bg-subtle),var(--bg-card));
+}
+body .ocspeed-body .claude-score{
+  flex:0 0 84px;
+  width:84px;
+  height:84px;
+  border:0;
+  border-radius:50%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-family:var(--font-mono);
+  font-size:25px;
+  font-weight:700;
+  letter-spacing:-.5px;
+  color:var(--claude-color);
+  background:
+    radial-gradient(circle,var(--bg-card) 57%,transparent 58%),
+    conic-gradient(var(--claude-color) calc(var(--claude-score) * 1%),var(--bg-muted) 0);
+}
+body .ocspeed-body .claude-meta{display:flex;flex-direction:column;gap:5px;min-width:0}
+body .ocspeed-body .claude-meta b{font-size:16px;color:var(--text-main)}
+body .ocspeed-body .claude-meta span{font-size:11.5px;line-height:1.5;color:var(--text-muted);overflow-wrap:anywhere}
+
+body .ocspeed-body .claude-section-h{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  margin:16px 0 8px;
+  font-size:12.5px;
+  font-weight:650;
+  color:var(--text-main);
+}
+body .ocspeed-body .claude-section-h span{font-size:10.5px;font-weight:400;color:var(--text-sub)}
+body .ocspeed-body .claude-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+body .ocspeed-body .claude-grid > div{
+  min-width:0;
+  padding:9px 11px;
+  border:1px solid var(--border-light);
+  border-radius:9px;
+  background:var(--bg-subtle);
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+}
+body .ocspeed-body .claude-grid span{font-size:10.5px;color:var(--text-muted)}
+body .ocspeed-body .claude-grid b{font-size:12px;color:var(--text-main);overflow-wrap:anywhere}
+body .ocspeed-body .claude-accounts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+body .ocspeed-body .claude-account{
+  min-width:0;
+  padding:11px 13px;
+  border:1px solid var(--border-light);
+  border-radius:9px;
+  background:var(--bg-subtle);
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+}
+body .ocspeed-body .claude-account > span{font-size:10.5px;color:var(--text-muted)}
+body .ocspeed-body .claude-account > b{font-size:13px;color:var(--text-main)}
+body .ocspeed-body .claude-account > em{font-size:10.5px;font-style:normal;line-height:1.45;color:var(--text-muted);overflow-wrap:anywhere}
+body .ocspeed-body .claude-account.ok{border-color:var(--status-ok-border);background:var(--status-ok-bg)}
+body .ocspeed-body .claude-account.ok > b{color:var(--status-ok)}
+body .ocspeed-body .claude-account.warn{border-color:var(--status-warn-border);background:var(--status-warn-bg)}
+body .ocspeed-body .claude-account.warn > b{color:var(--status-warn)}
+body .ocspeed-body .claude-account.bad{border-color:var(--status-bad-border);background:var(--status-bad-bg)}
+body .ocspeed-body .claude-account.bad > b{color:var(--status-bad)}
+body .ocspeed-body .claude-env{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+body .ocspeed-body .claude-env-item{
+  min-width:0;
+  padding:8px 10px;
+  border:1px solid var(--border-light);
+  border-radius:8px;
+  background:var(--bg-subtle);
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+}
+body .ocspeed-body .claude-env-item span{font-size:10.5px;color:var(--text-muted)}
+body .ocspeed-body .claude-env-item b{font-size:11.5px;font-weight:500;color:var(--text-main);overflow-wrap:anywhere}
+body .ocspeed-body .claude-env-item.bad{border-color:var(--status-bad-border)}
+body .ocspeed-body .claude-env-item.bad b{color:var(--status-bad)}
+body .ocspeed-body .claude-env-item.warn{border-color:var(--status-warn-border)}
+body .ocspeed-body .claude-env-item.warn b{color:var(--status-warn)}
+
+body .ocspeed-body .claude-creds,
+body .ocspeed-body .claude-history{
+  margin-top:12px;
+  border:1px solid var(--border-light);
+  border-radius:10px;
+  background:var(--bg-subtle);
+  overflow:hidden;
+}
+body .ocspeed-body .claude-creds > summary,
+body .ocspeed-body .claude-history > summary{
+  cursor:pointer;
+  padding:10px 14px;
+  font-size:12px;
+  font-weight:600;
+  color:var(--text-main);
+  list-style:none;
+}
+body .ocspeed-body .claude-creds > summary::-webkit-details-marker,
+body .ocspeed-body .claude-history > summary::-webkit-details-marker{display:none}
+body .ocspeed-body .claude-creds > summary::before,
+body .ocspeed-body .claude-history > summary::before{
+  content:"\25B8";
+  display:inline-block;
+  margin-right:7px;
+  color:var(--text-muted);
+  transition:transform .15s;
+}
+body .ocspeed-body .claude-creds[open] > summary::before,
+body .ocspeed-body .claude-history[open] > summary::before{transform:rotate(90deg)}
+body .ocspeed-body .claude-creds summary span,
+body .ocspeed-body .claude-history summary span{float:right;font-size:10.5px;font-weight:400;color:var(--text-muted)}
+body .ocspeed-body .claude-cred-form{
+  padding:0 14px 14px;
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+}
+body .ocspeed-body .claude-cred-form label{
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+  font-size:10.5px;
+  color:var(--text-muted);
+}
+body .ocspeed-body .claude-cred-form input{
+  width:100%;
+  min-width:0;
+  padding:8px 10px;
+  border:1px solid var(--border-strong);
+  border-radius:8px;
+  background:var(--bg-card);
+  color:var(--text-main);
+  font-size:11.5px;
+  font-family:inherit;
+}
+body .ocspeed-body .claude-cred-form input:focus{
+  outline:none;
+  border-color:var(--brand-primary);
+  box-shadow:0 0 0 2px var(--brand-ring);
+}
+body .ocspeed-body .claude-cred-actions{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+body .ocspeed-body .claude-cred-actions span{font-size:10px;line-height:1.4;color:var(--text-muted)}
+body .ocspeed-body .claude-history .tw{margin:0 14px 14px}
+body .ocspeed-body .claude-advice{
+  margin-top:12px;
+  padding:10px 14px;
+  border-left:3px solid var(--brand-primary);
+  border-radius:0 8px 8px 0;
+  background:var(--brand-light);
+  font-size:11.5px;
+  line-height:1.55;
+  color:var(--text-body);
+}
+body .ocspeed-body .claude-sources{margin:8px 0 0;font-size:10px;line-height:1.5}
+
+/* ==========================================================================
+   节点详情抽屉
+   ========================================================================== */
+body .ocspeed-body .node-drawer-mask{
+  position:fixed;
+  inset:0;
+  z-index:1000;
+  background:rgba(15,23,42,.46);
+  backdrop-filter:blur(3px);
+  opacity:0;
+  visibility:hidden;
+  transition:opacity .2s ease,visibility .2s ease;
+}
+body .ocspeed-body .node-drawer-mask.open{opacity:1;visibility:visible}
+body .ocspeed-body .node-drawer{
+  position:fixed;
+  top:0;
+  right:0;
+  bottom:0;
+  z-index:1001;
+  width:min(440px,94vw);
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  background:var(--bg-card);
+  border-left:1px solid var(--border-light);
+  box-shadow:-18px 0 48px rgba(15,23,42,.24);
+  transform:translateX(102%);
+  transition:transform .24s cubic-bezier(.2,.7,.3,1);
+}
+body .ocspeed-body .node-drawer.open{transform:translateX(0)}
+body .ocspeed-body .nd-head{
+  position:sticky;
+  top:0;
+  z-index:3;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:12px;
+  padding:16px 18px 14px;
+  border-bottom:1px solid var(--border-subtle);
+  background:var(--bg-card);
+}
+body .ocspeed-body .nd-kicker{
+  display:block;
+  font-size:10px;
+  letter-spacing:.09em;
+  text-transform:uppercase;
+  color:var(--text-sub);
+}
+body .ocspeed-body .nd-head h3{
+  margin:4px 0 0;
+  font-size:16px;
+  line-height:1.35;
+  color:var(--text-main);
+  overflow-wrap:anywhere;
+}
+body .ocspeed-body .nd-close{
+  flex:0 0 34px;
+  width:34px;
+  height:34px;
+  border:1px solid var(--border-light);
+  border-radius:9px;
+  background:var(--bg-subtle);
+  color:var(--text-muted);
+  font-size:19px;
+  line-height:1;
+  cursor:pointer;
+}
+body .ocspeed-body .nd-close:hover{color:var(--text-main);border-color:var(--border-strong)}
+body .ocspeed-body .nd-score{
+  display:flex;
+  align-items:center;
+  gap:16px;
+  margin:16px 18px 14px;
+  padding:14px;
+  border:1px solid var(--border-light);
+  border-radius:12px;
+  background:var(--bg-subtle);
+}
+body .ocspeed-body .nd-score-ring{
+  flex:0 0 76px;
+  width:76px;
+  height:76px;
+  border:0;
+  border-radius:50%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  --nd-color:var(--brand-primary);
+  --nd-score:0;
+  color:var(--nd-color);
+  background:
+    radial-gradient(circle,var(--bg-card) 57%,transparent 58%),
+    conic-gradient(var(--nd-color) calc(var(--nd-score) * 1%),var(--bg-muted) 0);
+}
+body .ocspeed-body .nd-score-ring b{font-size:22px;line-height:1;color:var(--nd-color);font-family:var(--font-mono)}
+body .ocspeed-body .nd-score-ring span{margin-top:4px;font-size:9px;color:var(--text-muted)}
+body .ocspeed-body .nd-score-note{display:flex;flex-direction:column;gap:5px;min-width:0}
+body .ocspeed-body .nd-score-note b{font-size:14px;color:var(--text-main)}
+body .ocspeed-body .nd-score-note span{font-size:11px;line-height:1.5;color:var(--text-muted)}
+body .ocspeed-body .nd-facts{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+  margin:0 18px 14px;
+}
+body .ocspeed-body .nd-facts > div{
+  padding:9px 11px;
+  border:1px solid var(--border-light);
+  border-radius:9px;
+  background:var(--bg-subtle);
+}
+body .ocspeed-body .nd-facts dt{font-size:10px;color:var(--text-muted)}
+body .ocspeed-body .nd-facts dd{margin:4px 0 0;font-size:12px;font-weight:600;color:var(--text-main);overflow-wrap:anywhere}
+body .ocspeed-body .nd-section-h{margin:0 18px 8px;font-size:12px;font-weight:650;color:var(--text-main)}
+body .ocspeed-body .nd-sites{display:flex;flex-wrap:wrap;gap:6px;margin:0 18px}
+body .ocspeed-body .nd-chip{
+  padding:6px 9px;
+  border:1px solid var(--border-light);
+  border-radius:7px;
+  background:var(--bg-subtle);
+  font-size:10.5px;
+  color:var(--text-body);
+}
+body .ocspeed-body .nd-actions{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+  margin:16px 18px 12px;
+}
+body .ocspeed-body .nd-actions button{
+  width:100%;
+  padding:9px 12px;
+  border:1px solid var(--border-light);
+  border-radius:8px;
+  background:var(--bg-card);
+  color:var(--text-body);
+  font-size:11.5px;
+  font-weight:600;
+}
+body .ocspeed-body .nd-actions #ndTest{grid-column:1 / -1}
+body .ocspeed-body .nd-actions button.primary{
+  border-color:transparent;
+  background:linear-gradient(135deg,var(--brand-hover),var(--brand-active));
+  color:var(--on-brand);
+}
+body .ocspeed-body .nd-actions button.on{
+  border-color:var(--brand-primary);
+  background:var(--brand-light);
+  color:var(--brand-primary);
+}
+body .ocspeed-body .node-drawer > .hint{margin:0 18px 18px;font-size:10.5px;line-height:1.55}
+
+/* 抽屉打开时锁住页面滚动（ios 层会放开一屏，这里同时锁容器） */
+body.drawer-open{overflow:hidden!important}
+body.drawer-open .ocspeed-body{overflow:hidden!important}
+
+/* ==========================================================================
+   设置：分组卡片 + 底部粘性操作条
+   ========================================================================== */
+body .ocspeed-body details.cfg summary{
+  padding:16px 18px;
+  gap:10px;
+  flex-wrap:wrap;
+}
+body .ocspeed-body details.cfg summary .cfg-title{font-size:14px;font-weight:650;color:var(--text-main)}
+body .ocspeed-body details.cfg summary #cfgSummary{
+  margin-left:auto;
+  font-size:11px;
+  font-weight:400;
+  color:var(--text-muted);
+}
+body .ocspeed-body .cfg-dirty{
+  display:none;
+  align-items:center;
+  gap:5px;
+  padding:2px 8px;
+  border-radius:999px;
+  border:1px solid var(--status-warn-border);
+  background:var(--status-warn-bg);
+  color:var(--status-warn);
+  font-size:10px;
+  font-weight:600;
+}
+body .ocspeed-body .cfg-dirty.on{display:inline-flex}
+body .ocspeed-body .cfg-dirty::before{
+  content:"";
+  width:5px;
+  height:5px;
+  border-radius:50%;
+  background:currentColor;
+}
+body .ocspeed-body details.cfg .form{
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  padding:16px 18px 4px;
+  border-top:1px solid var(--border-subtle);
+}
+body .ocspeed-body .cfg-group{
+  border:1px solid var(--border-subtle);
+  border-radius:10px;
+  background:var(--bg-subtle);
+  overflow:hidden;
+}
+body .ocspeed-body .cfg-group-h{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  padding:10px 14px;
+  border-bottom:1px solid var(--border-subtle);
+  background:var(--bg-card);
+}
+body .ocspeed-body .cfg-group-h b{font-size:12.5px;font-weight:650;color:var(--text-main)}
+body .ocspeed-body .cfg-group-h span{font-size:10.5px;color:var(--text-sub)}
+body .ocspeed-body .cfg-fields{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(230px,1fr));
+  gap:12px 14px;
+  padding:14px;
+}
+body .ocspeed-body .cfg-fields label.wide{grid-column:1 / -1}
+body .ocspeed-body .form label.chk{
+  flex-direction:row;
+  align-items:center;
+  gap:9px;
+  min-height:44px;
+  padding:9px 12px;
+  border:1px solid var(--border-light);
+  border-radius:8px;
+  background:var(--bg-card);
+  color:var(--text-main);
+  font-size:12.5px;
+  font-weight:500;
+}
+body .ocspeed-body .form label.chk input{width:16px;height:16px;flex:0 0 auto}
+body .ocspeed-body .form label.chk:hover{border-color:var(--border-strong)}
+body .ocspeed-body .cfg-group .cfg-fields input,
+body .ocspeed-body .cfg-group .cfg-fields textarea{background:var(--bg-card)}
+body .ocspeed-body .cfgact{
+  position:sticky;
+  bottom:0;
+  z-index:6;
+  margin:0;
+  padding:12px 18px 14px;
+  display:flex;
+  gap:10px;
+  align-items:center;
+  flex-wrap:wrap;
+  border-top:1px solid var(--border-subtle);
+  border-radius:0 0 10px 10px;
+  background:var(--bg-card);
+}
+body .ocspeed-body .cfgact #saveHint{flex:1 1 280px;min-width:0}
+body .ocspeed-body .cfgact button{flex:0 0 auto}
+/* 8080 层会把保存按钮改成 fixed；这里统一回粘性操作条，避免与求助按钮重叠 */
+body .ocspeed-body #btnSave.oc-save-sticky{
+  position:static;
+  right:auto;
+  bottom:auto;
+  z-index:auto;
+  min-height:0;
+}
+body .ocspeed-body .cfgact #btnPreset{
+  border-color:var(--brand-primary);
+  color:var(--brand-primary);
+  font-weight:600;
+}
+
+/* ==========================================================================
+   网络体检（与原 oshealth 脚本共用 ID，只换外壳）
+   ========================================================================== */
+body .ocspeed-body .oshealth .oshealth-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:0 24px;
+}
+body .ocspeed-body .oshealth-row{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:12px;
+  padding:9px 2px;
+  border-bottom:1px dashed var(--border-subtle);
+  font-size:12px;
+}
+body .ocspeed-body .oshealth-k{color:var(--text-muted);white-space:nowrap}
+body .ocspeed-body .oshealth-v{
+  color:var(--text-main);
+  text-align:right;
+  font-weight:500;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+}
+body .ocspeed-body .oshealth-v.ok{color:var(--status-ok)}
+body .ocspeed-body .oshealth-v.warn{color:var(--status-warn)}
+body .ocspeed-body .oshealth-v.bad{color:var(--status-bad)}
+body .ocspeed-body .oshealth-row.oshealth-sum{
+  grid-column:1 / -1;
+  margin-top:8px;
+  padding:10px 12px;
+  border:1px solid var(--border-subtle);
+  border-radius:8px;
+  background:var(--bg-subtle);
+}
+body .ocspeed-body .oshealth-note{
+  margin-top:10px;
+  font-size:10.5px;
+  line-height:1.6;
+  color:var(--text-sub);
+}
+
+/* ==========================================================================
+   响应式
+   ========================================================================== */
+@media (max-width:1024px){
+  body .ocspeed-body .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body .ocspeed-body .claude-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body .ocspeed-body .claude-env{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:900px){
+  body .ocspeed-body .claude-accounts{grid-template-columns:1fr}
+}
+@media (max-width:760px){
+  body .ocspeed-body > header{grid-template-columns:1fr}
+  body .ocspeed-body > header .hdr-top,
+  body .ocspeed-body > header .hdr-meta,
+  body .ocspeed-body > header .oc-quick{grid-column:1;grid-row:auto}
+  body .ocspeed-body .panel{padding:14px}
+  body .ocspeed-body .panel > .ph:first-child b{font-size:13px}
+  body .ocspeed-body .cards > .card{padding:12px 14px;min-height:80px}
+  body .ocspeed-body .cfg-fields{grid-template-columns:1fr;padding:12px}
+  body .ocspeed-body details.cfg summary{padding:14px}
+  body .ocspeed-body details.cfg .form{padding:12px 14px 2px}
+  body .ocspeed-body .cfgact{padding:10px 14px 12px}
+  body .ocspeed-body .cfgact button{flex:1 1 40%}
+  body .ocspeed-body .cfgact #saveHint{flex-basis:100%;font-size:10.5px}
+  body .ocspeed-body details.cfg summary #cfgSummary{
+    flex:1 1 100%;
+    margin-left:0;
+    text-align:left;
+  }
+  body .ocspeed-body .oshealth .oshealth-grid{grid-template-columns:1fr;gap:0}
+  body .ocspeed-body .oshealth-row.oshealth-sum{grid-column:1}
+  body .ocspeed-body .claude-summary{padding:12px;gap:12px}
+  body .ocspeed-body .claude-score{flex-basis:68px;width:68px;height:68px;font-size:21px}
+  body .ocspeed-body .claude-cred-form{grid-template-columns:1fr}
+  body .ocspeed-body .claude-panel .ph .muted{order:3;width:100%;margin-left:0}
+  body .ocspeed-body .node-drawer{width:100vw}
+  body .ocspeed-body .nd-facts{grid-template-columns:1fr}
+}
+@media (max-width:600px){
+  body .ocspeed-body .cards{grid-template-columns:1fr}
+  body .ocspeed-body #nodesTable{min-width:0}
+  body .ocspeed-body #nodesTable th:nth-child(2),
+  body .ocspeed-body #nodesTable td:nth-child(2){display:none}
+  body .ocspeed-body > header .hdr-top .title-group{flex-basis:100%}
+}
+@media (max-width:520px){
+  body .ocspeed-body > header .scale{display:none}
+}
 </style>
 
 <div id="err" style="display:none;background:var(--status-bad-bg);border:1px solid var(--status-bad-border);color:var(--status-bad);padding:10px 14px;border-radius:var(--radius-sm);margin-bottom:14px;font-size:13px"></div>
 
 <header>
-  <div class="title-group">
-    <svg class="title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
-      <circle cx="12" cy="12" r="4"/>
-    </svg>
-    <h1>Clash 自动测速切换<span class="ver" title="页面部署时间；若刷新后时间不变，说明浏览器用了缓存">v3.5 · <%=ver%></span></h1>
+  <div class="hdr-top">
+    <div class="title-group">
+      <svg class="title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+        <circle cx="12" cy="12" r="4"/>
+      </svg>
+      <h1>Clash 自动测速切换<span class="ver" title="页面部署时间；若刷新后时间不变，说明浏览器用了缓存">v3.5 · <%=ver%></span></h1>
+    </div>
+    <span class="live"><span class="ld"></span><span id="liveLabel">实时</span></span>
+    <span id="pill" class="pill idle"><span class="dot"></span><span class="pl">空闲</span></span>
+    <label class="sw">
+      <input type="checkbox" id="autoToggle"<%=auto_checked%>>
+      <span class="toggle-track"></span>
+      <span>自动测速</span>
+    </label>
   </div>
-  
-  <span class="live"><span class="ld"></span><span id="liveLabel">实时</span></span>
-  <span id="pill" class="pill idle"><span class="dot"></span><span class="pl">空闲</span></span>
-  
-  <label class="sw">
-    <input type="checkbox" id="autoToggle"<%=auto_checked%>>
-    <span class="toggle-track"></span>
-    <span>自动测速</span>
-  </label>
-  
-  <span class="muted" id="intvLabel"><%=intv%></span>
-  <span class="muted" id="foInfo" style="color:var(--status-warn)"><%=fo_info%></span>
-  <span id="gemBadge" class="gem-badge off" title="当前节点 Gemini 可用性">Gemini 未检测</span>
-  
-  <span class="spacer"></span>
-  <span class="scale">延迟<i class="g"></i>&lt;500<i class="y"></i>&lt;1000<i class="r"></i>≥1000 ms</span>
+  <div class="hdr-meta">
+    <span class="muted" id="intvLabel"><%=intv%></span>
+    <span class="muted" id="foInfo" style="color:var(--status-warn)"><%=fo_info%></span>
+    <span id="gemBadge" class="gem-badge off" title="当前节点 Gemini 可用性">Gemini 未检测</span>
+    <span class="scale">延迟<i class="g"></i>&lt;500<i class="y"></i>&lt;1000<i class="r"></i>≥1000 ms</span>
+  </div>
 </header>
 
 <div id="runBanner" class="banner" style="display:none"></div>
@@ -1989,8 +2751,8 @@
     <button id="btnClaudeQuick" class="mini">快速重检</button>
     <button id="btnClaudeCheck" class="mini primary">完整检测</button>
   </div>
-  <div class="claude-summary">
-    <div class="claude-score" id="claudeScore">--</div>
+  <div class="claude-summary" aria-live="polite">
+    <div class="claude-score" id="claudeScore" title="风险评分（越高越安全）">--</div>
     <div class="claude-meta">
       <b id="claudeVerdict">尚未检测</b>
       <span id="claudeIp">检测当前节点出口、Claude 可达性与已配置凭据的账号状态</span>
@@ -2115,80 +2877,116 @@
 </section>
 
 <details class="cfg" id="cfgBox">
-  <summary>设置<span class="muted" id="cfgSummary" style="margin-left:auto;font-weight:400">正在统计配置项…</span></summary>
+  <summary>
+    <span class="cfg-title">设置</span>
+    <span class="muted" id="cfgSummary">正在统计配置项…</span>
+    <span class="cfg-dirty" id="cfgDirty">未保存</span>
+  </summary>
   <div class="form">
-    <div class="subhead">基础配置</div>
-    <label>间隔（分钟）<input id="f_interval" type="number" min="5" max="1440" value="<%=f_interval%>"></label>
-    <label>切换阈值（ms）<input id="f_threshold" type="number" min="0" value="<%=f_threshold%>">
-      <span class="hint">最快节点优于当前节点多少才切换</span></label>
-    <label>目标策略组<input id="f_group" value="<%=f_group%>"></label>
-    <label>单节点超时（ms）<input id="f_timeout" type="number" min="500" value="<%=f_timeout%>"></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>基础配置</b><span>调度、阈值与目标策略组</span></div>
+      <div class="cfg-fields">
+        <label>间隔（分钟）<input id="f_interval" type="number" min="5" max="1440" value="<%=f_interval%>"></label>
+        <label>切换阈值（ms）<input id="f_threshold" type="number" min="0" value="<%=f_threshold%>">
+          <span class="hint">最快节点优于当前节点多少才切换</span></label>
+        <label>目标策略组<input id="f_group" value="<%=f_group%>"></label>
+        <label>单节点超时（ms）<input id="f_timeout" type="number" min="500" value="<%=f_timeout%>"></label>
+      </div>
+    </section>
 
-    <div class="subhead">测速地址</div>
-    <label>初赛测速 URL<input id="f_test_url" value="<%=f_test_url%>"></label>
-    <label>决赛（Gemini）URL<input id="f_gemini_url" value="<%=f_gemini_url%>"></label>
-    <label class="wide">分类测速站点（竖线 | 分隔）
-      <textarea id="f_sites" rows="2"><%=f_sites%></textarea></label>
-    <label class="wide">单节点测速站点（竖线 | 分隔）
-      <textarea id="f_testsites" rows="3"><%=f_testsites%></textarea></label>
-    <label class="wide">排除关键词（空格分隔）
-      <textarea id="f_exclude" rows="2"><%=f_exclude%></textarea>
-      <span class="hint">节点名含这些词的将被判定为假节点</span></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>测速地址</b><span>初赛 / Gemini 决赛 / 分类站点</span></div>
+      <div class="cfg-fields">
+        <label>初赛测速 URL<input id="f_test_url" value="<%=f_test_url%>"></label>
+        <label>决赛（Gemini）URL<input id="f_gemini_url" value="<%=f_gemini_url%>"></label>
+        <label class="wide">分类测速站点（竖线 | 分隔）
+          <textarea id="f_sites" rows="2"><%=f_sites%></textarea></label>
+        <label class="wide">单节点测速站点（竖线 | 分隔）
+          <textarea id="f_testsites" rows="3"><%=f_testsites%></textarea></label>
+        <label class="wide">排除关键词（空格分隔）
+          <textarea id="f_exclude" rows="2"><%=f_exclude%></textarea>
+          <span class="hint">节点名含这些词的将被判定为假节点</span></label>
+      </div>
+    </section>
 
-    <div class="subhead">故障转移</div>
-    <label class="chk"><input type="checkbox" id="f_failover_enable"<%=fo_checked%>> 启用故障转移</label>
-    <label>延迟阈值（ms）<input id="f_fo_threshold" type="number" min="0" value="<%=f_fo_threshold%>">
-      <span class="hint">当前节点超过此值即触发切换</span></label>
-    <label>冷却时间（秒）<input id="f_fo_cooldown" type="number" min="0" value="<%=f_fo_cooldown%>">
-      <span class="hint">两次转移之间的最小间隔</span></label>
-    <label>静默期（秒）<input id="f_fo_quiet" type="number" min="0" value="<%=f_fo_quiet%>">
-      <span class="hint">测速结束后的这段时间内不触发故障转移，避免尾部拥塞误判</span></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>故障转移</b><span>失效节点主动接管</span></div>
+      <div class="cfg-fields">
+        <label class="chk"><input type="checkbox" id="f_failover_enable"<%=fo_checked%>> 启用故障转移</label>
+        <label>延迟阈值（ms）<input id="f_fo_threshold" type="number" min="0" value="<%=f_fo_threshold%>">
+          <span class="hint">当前节点超过此值即触发切换</span></label>
+        <label>冷却时间（秒）<input id="f_fo_cooldown" type="number" min="0" value="<%=f_fo_cooldown%>">
+          <span class="hint">两次转移之间的最小间隔</span></label>
+        <label>静默期（秒）<input id="f_fo_quiet" type="number" min="0" value="<%=f_fo_quiet%>">
+          <span class="hint">测速结束后的这段时间内不触发故障转移，避免尾部拥塞误判</span></label>
+      </div>
+    </section>
 
-    <div class="subhead">备用节点</div>
-    <label class="chk"><input type="checkbox" id="f_backup_enable"<%=bk_checked%>> 启用备用节点预选</label>
-    <label>预选间隔（分钟）<input id="f_backup_interval" type="number" min="5" max="1440" value="<%=f_backup_interval%>">
-      <span class="hint">每过多久重新测速挑选一次备用节点</span></label>
-    <label>探测候选数<input id="f_backup_probe" type="number" min="3" max="40" value="<%=f_backup_probe%>">
-      <span class="hint">每轮实际发探测的节点个数</span></label>
-    <label>保留备用数<input id="f_backup_keep" type="number" min="1" max="10" value="<%=f_backup_keep%>">
-      <span class="hint">故障时按名次依次尝试接管</span></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>备用节点</b><span>预选池与故障接管顺序</span></div>
+      <div class="cfg-fields">
+        <label class="chk"><input type="checkbox" id="f_backup_enable"<%=bk_checked%>> 启用备用节点预选</label>
+        <label>预选间隔（分钟）<input id="f_backup_interval" type="number" min="5" max="1440" value="<%=f_backup_interval%>">
+          <span class="hint">每过多久重新测速挑选一次备用节点</span></label>
+        <label>探测候选数<input id="f_backup_probe" type="number" min="3" max="40" value="<%=f_backup_probe%>">
+          <span class="hint">每轮实际发探测的节点个数</span></label>
+        <label>保留备用数<input id="f_backup_keep" type="number" min="1" max="10" value="<%=f_backup_keep%>">
+          <span class="hint">故障时按名次依次尝试接管</span></label>
+      </div>
+    </section>
 
-    <div class="subhead">Gemini 感知备用节点（自动切换）</div>
-    <label class="chk"><input type="checkbox" id="f_gemini_backup_enable"<%=gemini_checked%>> 启用 Gemini 准入与自动切换</label>
-    <label>Gemini 探测超时（ms）<input id="f_gemini_backup_timeout" type="number" min="1000" value="<%=f_gemini_backup_timeout%>">
-      <span class="hint">预选与自检时对 gemini_url 的单次探测超时</span></label>
-    <label>自检间隔（分钟）<input id="f_gemini_check_interval" type="number" min="1" value="<%=f_gemini_check_interval%>">
-      <span class="hint">复用现有每分钟故障转移 cron，按此间隔跳过，不新增定时任务</span></label>
-    <label>连续失败次数<input id="f_gemini_fail_count" type="number" min="1" max="10" value="<%=f_gemini_fail_count%>">
-      <span class="hint">连续确认失败后才切换，避免 Gemini 抖动误判</span></label>
-    <label>切换冷却（秒）<input id="f_gemini_switch_cooldown" type="number" min="0" value="<%=f_gemini_switch_cooldown%>">
-      <span class="hint">两次 Gemini 自动切换之间的最小间隔</span></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>Gemini 感知备用节点</b><span>准入检测与自动切换</span></div>
+      <div class="cfg-fields">
+        <label class="chk"><input type="checkbox" id="f_gemini_backup_enable"<%=gemini_checked%>> 启用 Gemini 准入与自动切换</label>
+        <label>Gemini 探测超时（ms）<input id="f_gemini_backup_timeout" type="number" min="1000" value="<%=f_gemini_backup_timeout%>">
+          <span class="hint">预选与自检时对 gemini_url 的单次探测超时</span></label>
+        <label>自检间隔（分钟）<input id="f_gemini_check_interval" type="number" min="1" value="<%=f_gemini_check_interval%>">
+          <span class="hint">复用现有每分钟故障转移 cron，按此间隔跳过，不新增定时任务</span></label>
+        <label>连续失败次数<input id="f_gemini_fail_count" type="number" min="1" max="10" value="<%=f_gemini_fail_count%>">
+          <span class="hint">连续确认失败后才切换，避免 Gemini 抖动误判</span></label>
+        <label>切换冷却（秒）<input id="f_gemini_switch_cooldown" type="number" min="0" value="<%=f_gemini_switch_cooldown%>">
+          <span class="hint">两次 Gemini 自动切换之间的最小间隔</span></label>
+      </div>
+    </section>
 
-    <div class="subhead">智能测速 v3.5（缩短时间）</div>
-    <label>决赛候选数<input id="f_finalists" type="number" min="1" max="30" value="<%=f_finalists%>">
-      <span class="hint">组测速失败时，只对前 N 个节点逐个探测 Gemini</span></label>
-    <label>分类测速节点数<input id="f_site_nodes" type="number" min="1" max="10" value="<%=f_site_nodes%>">
-      <span class="hint">视频/流媒体/AI 分类只测前 N 个节点</span></label>
-    <label>逐节点并发数<input id="f_parallel" type="number" min="2" max="12" value="<%=f_parallel%>">
-      <span class="hint">组测速不可用时的回退并发；路由器性能弱可调低</span></label>
-    <label>最小提升比例（%）<input id="f_min_gain_pct" type="number" min="0" max="50" value="<%=f_min_gain_pct%>">
-      <span class="hint">最快节点需比当前节点快该比例，避免小幅抖动触发切换</span></label>
-    <label>连续达标轮数<input id="f_hysteresis" type="number" min="1" max="5" value="<%=f_hysteresis%>">
-      <span class="hint">同一候选连续达标才切换，当前节点失效时立即切换</span></label>
-    <label>主切换冷却（秒）<input id="f_switch_cooldown" type="number" min="0" value="<%=f_switch_cooldown%>">
-      <span class="hint">两次自动测速切换之间的最小间隔</span></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>智能测速 v3.5</b><span>缩短一轮测速的耗时</span></div>
+      <div class="cfg-fields">
+        <label>决赛候选数<input id="f_finalists" type="number" min="1" max="30" value="<%=f_finalists%>">
+          <span class="hint">组测速失败时，只对前 N 个节点逐个探测 Gemini</span></label>
+        <label>分类测速节点数<input id="f_site_nodes" type="number" min="1" max="10" value="<%=f_site_nodes%>">
+          <span class="hint">视频/流媒体/AI 分类只测前 N 个节点</span></label>
+        <label>逐节点并发数<input id="f_parallel" type="number" min="2" max="12" value="<%=f_parallel%>">
+          <span class="hint">组测速不可用时的回退并发；路由器性能弱可调低</span></label>
+        <label>最小提升比例（%）<input id="f_min_gain_pct" type="number" min="0" max="50" value="<%=f_min_gain_pct%>">
+          <span class="hint">最快节点需比当前节点快该比例，避免小幅抖动触发切换</span></label>
+        <label>连续达标轮数<input id="f_hysteresis" type="number" min="1" max="5" value="<%=f_hysteresis%>">
+          <span class="hint">同一候选连续达标才切换，当前节点失效时立即切换</span></label>
+        <label>主切换冷却（秒）<input id="f_switch_cooldown" type="number" min="0" value="<%=f_switch_cooldown%>">
+          <span class="hint">两次自动测速切换之间的最小间隔</span></label>
+      </div>
+    </section>
 
-    <div class="subhead">粘性切换（减少换 IP）</div>
-    <label class="chk"><input type="checkbox" id="f_sticky_enable"<%=sticky_checked%>> 启用粘性切换</label>
-    <label>最短保持时间（秒）<input id="f_sticky_min_interval" type="number" min="0" value="<%=f_sticky_min_interval%>">
-      <span class="hint">当前节点可用时，距离上次切换不足该时间就不换节点</span></label>
-    <label>粘性最小提升（%）<input id="f_sticky_gain_pct" type="number" min="0" max="90" value="<%=f_sticky_gain_pct%>">
-      <span class="hint">粘性开启时，新节点需比当前快该比例才考虑切换</span></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>粘性切换</b><span>减少频繁换 IP 带来的风控</span></div>
+      <div class="cfg-fields">
+        <label class="chk"><input type="checkbox" id="f_sticky_enable"<%=sticky_checked%>> 启用粘性切换</label>
+        <label>最短保持时间（秒）<input id="f_sticky_min_interval" type="number" min="0" value="<%=f_sticky_min_interval%>">
+          <span class="hint">当前节点可用时，距离上次切换不足该时间就不换节点</span></label>
+        <label>粘性最小提升（%）<input id="f_sticky_gain_pct" type="number" min="0" max="90" value="<%=f_sticky_gain_pct%>">
+          <span class="hint">粘性开启时，新节点需比当前快该比例才考虑切换</span></label>
+      </div>
+    </section>
 
-    <div class="subhead">Claude 定时检测</div>
-    <label class="chk"><input type="checkbox" id="f_claude_auto"<%=claude_checked%>> 启用独立定时检测</label>
-    <label>检测间隔（分钟）<input id="f_claude_interval" type="number" min="5" max="1440" value="<%=f_claude_interval%>">
-      <span class="hint">与测速轮次解耦，使用独立 cron 执行，不会拖长主测速</span></label>
+    <section class="cfg-group">
+      <div class="cfg-group-h"><b>Claude 定时检测</b><span>与测速轮次解耦</span></div>
+      <div class="cfg-fields">
+        <label class="chk"><input type="checkbox" id="f_claude_auto"<%=claude_checked%>> 启用独立定时检测</label>
+        <label>检测间隔（分钟）<input id="f_claude_interval" type="number" min="5" max="1440" value="<%=f_claude_interval%>">
+          <span class="hint">与测速轮次解耦，使用独立 cron 执行，不会拖长主测速</span></label>
+      </div>
+    </section>
   </div>
   <div class="cfgact">
     <button id="btnSave" class="primary">保存设置</button>
@@ -2214,7 +3012,7 @@
 </section>
 
 <div class="node-drawer-mask" id="nodeDrawerMask"></div>
-<aside class="node-drawer" id="nodeDrawer" aria-hidden="true">
+<aside class="node-drawer" id="nodeDrawer" role="dialog" aria-modal="true" aria-labelledby="ndName" aria-hidden="true">
   <div class="nd-head">
     <div><span class="nd-kicker">节点详情</span><h3 id="ndName">--</h3></div>
     <button class="nd-close" id="ndClose" title="关闭">×</button>
@@ -2450,7 +3248,7 @@ function delayClass(ms){
 }
 
 /* ---------- 节点详情抽屉 ---------- */
-var drawerNode = '', drawerMark = '';
+var drawerNode = '', drawerMark = '', drawerReturnFocus = null;
 function updateMarkUI(mark){
   var f=$id('ndFav'), b=$id('ndBlock');
   if(f){ f.textContent = mark==='fav' ? '★ 已收藏' : '☆ 收藏'; f.classList.toggle('on', mark==='fav'); }
@@ -2520,12 +3318,26 @@ function openNodeDrawer(row, name){
       siteBox.appendChild(chip);
     }
   } else { siteBox.textContent='暂无分类测速数据'; }
+  // 质量分环：--nd-score 控制进度，--nd-color 跟随档位（由 CSS 变量继承主题色）
+  var ring=$id('nodeDrawer').querySelector('.nd-score-ring');
+  if(ring){
+    ring.style.setProperty('--nd-score', String(q>=0?q:0));
+    ring.style.setProperty('--nd-color', q>=80?'var(--status-ok)':(q>=60?'var(--brand-primary)':(q>=40?'var(--status-warn)':'var(--status-bad)')));
+  }
+  drawerReturnFocus=row;
   $id('nodeDrawer').classList.add('open'); $id('nodeDrawer').setAttribute('aria-hidden','false');
   $id('nodeDrawerMask').classList.add('open');
+  document.body.classList.add('drawer-open');
+  try{ $id('ndClose').focus({preventScroll:true}); }catch(e){ try{ $id('ndClose').focus(); }catch(e2){} }
 }
 function closeNodeDrawer(){
   $id('nodeDrawer').classList.remove('open'); $id('nodeDrawer').setAttribute('aria-hidden','true');
   $id('nodeDrawerMask').classList.remove('open');
+  document.body.classList.remove('drawer-open');
+  if(drawerReturnFocus && drawerReturnFocus.focus){
+    try{ drawerReturnFocus.focus({preventScroll:true}); }catch(e){}
+  }
+  drawerReturnFocus=null;
 }
 document.addEventListener('keydown',function(e){if(e.key==='Escape')closeNodeDrawer();});
 function testSingleNode(name){
@@ -2949,6 +3761,7 @@ $id('btnSave').onclick=function(){
       return;
     }
     $id('saveHint').textContent='已保存';
+    if(window._cfgMarkClean) window._cfgMarkClean();
     syncHeaderFromForm();
     showBanner('ok','设置已保存',
       '故障转移已' + ($id('f_failover_enable').checked ? '启用' : '停用')
@@ -2960,6 +3773,15 @@ $id('btnSave').onclick=function(){
     showBanner('err','保存失败：请求未送达');
   });
 };
+/* 设置改动提示：只影响提示条，不阻断保存与推荐配置 */
+(function(){
+  var box=$id('cfgBox'), dirty=$id('cfgDirty');
+  if(!box || !dirty) return;
+  function mark(){ dirty.classList.add('on'); }
+  box.addEventListener('input', mark);
+  box.addEventListener('change', mark);
+  window._cfgMarkClean=function(){ dirty.classList.remove('on'); };
+})();
 $id('btnPreset').onclick=function(){
   if(!confirm('应用推荐配置？\n\n将覆盖测速/切换/防抖/粘性/Claude 等调优项，\n保留你当前的策略组、测速 URL 和排除关键词。')) return;
   var btn=this; btn.disabled=true; $id('saveHint').textContent='应用中…';
@@ -3126,6 +3948,8 @@ function renderClaude(d){
     claudeSet('claudeIp','检测当前节点出口、Claude 可达性与已配置凭据的账号状态');
     ['cIp','cClaudeIp','cIpMatch','cGeo','cType','cHttp','cChallenge','cService'].forEach(function(x){claudeSet(x,'--');});
     claudeSet('claudeTs','未检测');
+    var p0=$id('claudePanel');
+    if(p0){ p0.className='panel claude-panel'; p0.style.setProperty('--claude-score','0'); }
     claudeAccountView('acctApi',{},'api'); claudeAccountView('acctWeb',{},'web'); claudeAccountView('acctOauth',{},'oauth');
     return;
   }
@@ -3140,7 +3964,10 @@ function renderClaude(d){
   if(d.account_state==='auth_issue'&&score>30){score=30;v='auth_issue';}
   var label={low:'低风险',medium:'中风险',high:'高风险',restricted:'账号受限信号',auth_issue:'凭据异常',unknown:'无法判定'}[v]||'无法判定';
   var panel=$id('claudePanel');
-  if(panel){panel.className='panel claude-panel risk-'+v;}
+  if(panel){
+    panel.className='panel claude-panel risk-'+v;
+    panel.style.setProperty('--claude-score',String(Math.max(0,Math.min(100,score))));
+  }
   claudeSet('claudeScore',String(score)); claudeSet('claudeVerdict',label);
   claudeSet('claudeIp',(n.generic_ip||'--')+(n.country?' · '+n.country:'')+(d.account_state?' · 账号 '+( {healthy:'正常',restricted:'受限',auth_issue:'凭据异常',blocked_or_forbidden:'被拒绝/挑战',unknown:'待确认'}[d.account_state]||d.account_state):''));
   claudeSet('cIp',n.generic_ip||'--'); claudeSet('cClaudeIp',n.claude_ip||'--');
@@ -3804,6 +4631,117 @@ window.addEventListener('resize', function(){
 });
 
 </script>
+<section class="panel oshealth" id="oshealth">
+  <div class="ph">
+    <b>网络体检</b>
+    <span class="muted">出口 · DNS · IPv6 · WebRTC · 时区</span>
+    <button class="mini" id="oshealth-run" type="button">重新检测</button>
+  </div>
+  <div class="oshealth-grid">
+    <div class="oshealth-row"><span class="oshealth-k">出口 IP</span><span class="oshealth-v" id="oh-ip">检测中…</span></div>
+    <div class="oshealth-row"><span class="oshealth-k">位置 / 运营商</span><span class="oshealth-v" id="oh-geo">—</span></div>
+    <div class="oshealth-row"><span class="oshealth-k">线路类型</span><span class="oshealth-v" id="oh-kind">—</span></div>
+    <div class="oshealth-row"><span class="oshealth-k">DNS 解析器</span><span class="oshealth-v" id="oh-dns">—</span></div>
+    <div class="oshealth-row"><span class="oshealth-k">IPv6</span><span class="oshealth-v" id="oh-v6">—</span></div>
+    <div class="oshealth-row"><span class="oshealth-k">WebRTC 泄漏</span><span class="oshealth-v" id="oh-rtc">—</span></div>
+    <div class="oshealth-row"><span class="oshealth-k">时区 / 语言</span><span class="oshealth-v" id="oh-tz">—</span></div>
+    <div class="oshealth-row oshealth-sum"><span class="oshealth-k">综合结论</span><span class="oshealth-v" id="oh-sum">—</span></div>
+  </div>
+  <div class="oshealth-note">仅做只读诊断，不修改系统、代理或 DNS 设置。数据来自 ipinfo.io / ip-api / ipify 等公共接口。</div>
+</section>
+<script>
+(function(){
+  var ids=['oh-ip','oh-geo','oh-kind','oh-dns','oh-v6','oh-rtc','oh-tz','oh-sum'];
+  function el(id){return document.getElementById(id);}
+  function set(id,text,cls){var e=el(id); if(!e)return; e.textContent=text; e.className='oshealth-v'+(cls?' '+cls:'');}
+  var issues=[];
+  function cleanOrg(o){return (o||'').replace(/^AS\d+\s*/,'').replace(/,\s*Inc\.?$/,'');}
+  function isDC(org){
+    var s=(org||'').toLowerCase();
+    var kws=['amazon','aws','google','microsoft','azure','digitalocean','vultr','linode','hetzner','ovh','oracle','cloudflare','alibaba','aliyun','tencent','contabo','colocrossing','choopa','asymptotic','hostinger','leaseweb','psychz','frantech','buyvm','kamatera','scaleway','upcloud','akamai','fastly','m247'];
+    for(var i=0;i<kws.length;i++){if(s.indexOf(kws[i])>=0)return true;}
+    return false;
+  }
+  function getJSON(url,ms){
+    return new Promise(function(res,rej){
+      var ctl=new AbortController(), t=setTimeout(function(){ctl.abort();},ms||9000);
+      fetch(url,{cache:'no-store',signal:ctl.signal}).then(function(r){clearTimeout(t); if(!r.ok)throw new Error('HTTP '+r.status); return r.json();}).then(res).catch(function(e){clearTimeout(t); rej(e);});
+    });
+  }
+  function rtcCheck(exitIp){
+    return new Promise(function(resolve){
+      var out={ips:[],priv:false};
+      if(!window.RTCPeerConnection)return resolve(out);
+      var pc; try{pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});}catch(e){return resolve(out);}
+      var done=false;
+      function finish(){if(done)return; done=true; try{pc.close();}catch(e){} resolve(out);}
+      pc.onicecandidate=function(e){
+        if(!e.candidate){finish();return;}
+        var c=e.candidate.candidate||'';
+        var m=c.match(/(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]{6,})/);
+        if(m){
+          var ip=m[1];
+          if(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|169\.254\.|fe80:|f[cd])/i.test(ip)){out.priv=true;}
+          else if(ip!==exitIp && ip.indexOf(':')<0 && out.ips.indexOf(ip)<0){out.ips.push(ip);}
+        }
+      };
+      try{pc.createDataChannel('oh'); pc.createOffer().then(function(o){return pc.setLocalDescription(o);}).catch(finish);}catch(e){finish();}
+      setTimeout(finish,3500);
+    });
+  }
+  async function run(){
+    issues=[];
+    ids.forEach(function(id){set(id,'检测中…');});
+    var exitIp='',country='',org='',ipTz='';
+    try{
+      var d=await getJSON('https://ipinfo.io/json');
+      exitIp=d.ip||''; country=d.country||''; org=d.org||''; ipTz=d.timezone||'';
+      set('oh-ip',exitIp||'未知','ok');
+      set('oh-geo',[d.city,d.region,country].filter(Boolean).join(', ')+' · '+cleanOrg(org),'');
+      var dc=isDC(org);
+      var cnZone=(country==='CN'||country==='HK'||country==='MO');
+      if(cnZone){set('oh-kind',(dc?'机房/云':'住宅')+' · 中国区','bad'); issues.push('出口地区在中国区');}
+      else{set('oh-kind',dc?'机房/云（数据中心）':'住宅/普通 ISP',dc?'warn':'ok'); if(dc)issues.push('出口是机房 IP');}
+    }catch(e){set('oh-ip','获取失败: '+e.message,'bad'); issues.push('出口 IP 获取失败');}
+    try{
+      var e2=await getJSON('https://edns.ip-api.com/json');
+      var dns=(e2&&e2.dns)||{};
+      var g=dns.geo||'未知';
+      var cn=/China|CN/i.test(g);
+      set('oh-dns',(dns.ip||'?')+' · '+g,'');
+      if(cn && country && country!=='CN'){set('oh-dns',(dns.ip||'?')+' · '+g+'（与出口地区不一致）','bad'); issues.push('DNS 解析器在中国，出口在 '+country);}
+      else if(cn){set('oh-dns',(dns.ip||'?')+' · '+g,'warn');}
+    }catch(e){set('oh-dns','获取失败: '+e.message,'warn');}
+    try{
+      var v6=await getJSON('https://api64.ipify.org?format=json');
+      var a=v6.ip||'';
+      if(a.indexOf(':')>=0){set('oh-v6',a+'（IPv6 已暴露）','warn'); issues.push('存在 IPv6 出口');}
+      else{set('oh-v6','未检测到 IPv6（仅 IPv4）','ok');}
+    }catch(e){set('oh-v6','获取失败: '+e.message,'warn');}
+    try{
+      var r=await rtcCheck(exitIp);
+      if(r.ips.length){set('oh-rtc',r.ips.join(', ')+'（与出口 IP 不同）','bad'); issues.push('WebRTC 暴露了其它公网 IP');}
+      else if(r.priv){set('oh-rtc','仅本地内网候选（未泄漏公网 IP）','warn');}
+      else{set('oh-rtc','未发现泄漏','ok');}
+    }catch(e){set('oh-rtc','检测失败: '+e.message,'warn');}
+    try{
+      var z=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
+      var lang=navigator.language||'';
+      var mismatch=(country==='JP'&&z!=='Asia/Tokyo')||(country==='US'&&!/^America\//.test(z))||(country==='SG'&&z!=='Asia/Singapore')||(country==='GB'&&z!=='Europe/London');
+      set('oh-tz',z+' / '+lang,mismatch?'warn':'ok');
+      if(mismatch)issues.push('时区与出口地区不一致');
+      if(ipTz && z && ipTz!==z)issues.push('系统时区与 IP 时区不同');
+    }catch(e){set('oh-tz','检测失败','warn');}
+    var uniq=issues.filter(function(v,i,a){return a.indexOf(v)===i;});
+    if(!uniq.length)set('oh-sum','未发现明显风险信号','ok');
+    else set('oh-sum',uniq.length+' 项需注意：'+uniq.join('；'),uniq.length>=2?'bad':'warn');
+  }
+  var btn=el('oshealth-run');
+  if(btn)btn.addEventListener('click',function(){run();});
+  run();
+})();
+</script>
+
 </div>
 
 <%+footer%>

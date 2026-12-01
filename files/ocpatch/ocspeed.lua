@@ -949,6 +949,8 @@ function action_preset()
 	if not fs.access("/etc/config/ocspeed") then
 		fs.writefile("/etc/config/ocspeed", "config ocspeed 'main'\n")
 	end
+	-- 一键推荐配置前先备份当前配置，便于随时回滚
+	luci.sys.call("cp -f /etc/config/ocspeed /etc/config/ocspeed.bak-autoapply-$(date +%Y%m%d-%H%M%S) 2>/dev/null")
 	local keep = { "group", "test_url", "gemini_url", "sites", "testsites", "exclude" }
 	local saved = {}
 	for _, k in ipairs(keep) do saved[k] = uci:get("ocspeed", "main", k) end
